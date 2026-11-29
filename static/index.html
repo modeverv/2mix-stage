@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2MIX STAGE</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <!-- ============ Sidebar ============ -->
+  <aside class="side">
+    <div class="brand">
+      <img src="icon.svg" alt="">
+      <div><b>2MIX STAGE</b><small>karaoke off-vocal player</small></div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <div class="nav-h">LIBRARY</div>
+      <button data-view="all" class="active"><i>♫</i>すべて<span id="c-total">0</span></button>
+      <button data-view="fresh"><i>✦</i>新着<span id="c-fresh" class="pill">0</span></button>
+      <button data-view="famous"><i>★</i>有名曲<span id="c-famous">0</span></button>
+      <button data-view="favorites"><i>♥</i>お気に入り<span id="c-fav">0</span></button>
+      <button data-view="recent"><i>↺</i>最近再生</button>
+      <div class="nav-h">SOURCE</div>
+      <button data-view="niconico"><i class="dot nico"></i>ニコニコ<span id="c-nico">0</span></button>
+      <button data-view="piapro"><i class="dot pia"></i>ピアプロ<span id="c-pia">0</span></button>
+    </nav>
+
+    <div class="collect">
+      <button id="collectBtn" class="collect-btn">
+        <span class="spin"></span><span class="lbl">新着を集める</span>
+      </button>
+      <div class="collect-msg" id="collectMsg">—</div>
+      <div class="collect-last" id="collectLast"></div>
+      <details class="collect-log"><summary>ログ</summary><pre id="collectLog"></pre></details>
+      <button class="settings-btn" id="settingsBtn">⚙ 設定</button>
+    </div>
+  </aside>
+
+  <!-- ============ Main list ============ -->
+  <main class="main">
+    <header class="top">
+      <div class="title-block">
+        <h1 id="viewTitle">すべて</h1>
+        <div class="sub" id="viewSub">0 曲</div>
+      </div>
+      <div class="tools">
+        <label class="search"><span>⌕</span><input id="q" placeholder="曲名・作者・タグで検索" autocomplete="off"></label>
+        <select id="sort">
+          <option value="new">新しい順</option>
+          <option value="fame">有名度順</option>
+          <option value="old">古い順</option>
+          <option value="title">タイトル</option>
+          <option value="views">再生数(元サイト)</option>
+          <option value="plays">よく歌う順</option>
+        </select>
+        <button class="play-all" id="playAll">▶ 全部再生</button>
+      </div>
+    </header>
+    <div class="list-head">
+      <span>#</span><span></span><span>タイトル</span><span>ソース</span><span>公開日</span><span>時間</span><span></span>
+    </div>
+    <div class="remote" id="remote" hidden>
+      <span>見つからない曲は？</span>
+      <button id="remoteBtn">🔎 「<b id="remoteQ"></b>」のオケをニコニコの全期間から探す</button>
+    </div>
+    <div class="list" id="list"></div>
+    <!-- karaoke / lyrics mode -->
+    <section class="karaoke" id="karaoke" hidden>
+      <div class="k-head">
+        <div class="k-meta">
+          <div class="k-src" id="kSrc">LYRICS</div>
+          <div class="k-match" id="kMatch">—</div>
+        </div>
+        <div class="k-tools">
+          <button class="ghost" id="kEarlier" title="歌詞を早める ([)">◀ 早く</button>
+          <span class="k-off" id="kOff">±0.0s</span>
+          <button class="ghost" id="kLater" title="歌詞を遅らせる (])">遅く ▶</button>
+          <button class="ghost" id="kPick">別の歌詞を選ぶ</button>
+          <button class="ghost" id="kEdit">貼り付け</button>
+          <button class="ghost" id="kClose" title="閉じる (L)">✕</button>
+        </div>
+      </div>
+      <div class="k-body" id="kBody"></div>
+      <div class="k-panel" id="kPanel" hidden>
+        <div class="k-panel-h">
+          <input id="kQuery" placeholder="曲名 アーティスト で検索">
+          <button class="ghost" id="kSearch">検索</button>
+          <button class="ghost" id="kPanelClose">✕</button>
+        </div>
+        <ul id="kCands"></ul>
+      </div>
+      <div class="k-panel" id="kEditor" hidden>
+        <div class="k-panel-h"><b>歌詞を貼り付け（LRC 形式 [mm:ss.xx] なら自動で流れます）</b><button class="ghost" id="kEditorClose">✕</button></div>
+        <textarea id="kText" spellcheck="false"></textarea>
+        <div style="text-align:right;margin-top:8px"><button class="play-all" id="kSave">保存</button></div>
+      </div>
+    </section>
+    <div class="empty" id="empty" hidden>
+      <div class="big">♪</div>
+      <p>まだ曲がありません。<br>左の「新着を集める」を押すと、裏で集め始めます。</p>
+    </div>
+  </main>
+
+  <!-- ============ Now playing ============ -->
+  <section class="stage">
+    <div class="stage-art" id="stageArt">
+      <canvas id="viz"></canvas>
+      <img id="artImg" alt="">
+      <div class="nico-wrap" id="nicoWrap" hidden></div>
+      <div class="nico-hint" id="nicoHint" hidden>▶ 映像をクリックすると再生が始まります</div>
+    </div>
+    <div class="np">
+      <div class="np-src" id="npSrc">STANDBY</div>
+      <div class="np-title" id="npTitle">曲を選んでください</div>
+      <div class="np-artist" id="npArtist">—</div>
+      <div class="np-links">
+        <a id="npLink" target="_blank" rel="noopener">元ページを開く ↗</a>
+        <button id="npFav" class="ghost">♡ お気に入り</button>
+        <button id="npOrig" class="ghost">🎙 原曲を聴く</button>
+      </div>
+      <div class="orig" id="orig" hidden></div>
+    </div>
+    <div class="upnext">
+      <div class="upnext-h">UP NEXT <button id="clearQueue" class="ghost tiny">クリア</button></div>
+      <ol id="queue"></ol>
+    </div>
+  </section>
+
+  <!-- ============ Player bar ============ -->
+  <footer class="bar">
+    <div class="bar-now">
+      <img id="barArt" alt="">
+      <div><div id="barTitle">—</div><small id="barArtist"></small></div>
+    </div>
+    <div class="bar-center">
+      <div class="ctrls">
+        <button id="shuffleBtn" class="ic" title="シャッフル (S)">⤨</button>
+        <button id="prevBtn" class="ic" title="前へ (P)">⏮</button>
+        <button id="playBtn" class="ic big" title="再生/一時停止 (Space)">▶</button>
+        <button id="nextBtn" class="ic" title="次へ (N)">⏭</button>
+        <button id="repeatBtn" class="ic" title="リピート (R)">↻</button>
+      </div>
+      <div class="seek">
+        <span id="tCur">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0">
+        <span id="tDur">0:00</span>
+      </div>
+    </div>
+    <div class="bar-right">
+      <button class="lyr-btn" id="lyrBtn" title="歌詞を表示 (L)">🎤 歌詞</button>
+      <span class="vu" id="vu"><i></i><i></i><i></i><i></i><i></i></span>
+      <span>🔈</span><input type="range" id="vol" min="0" max="100" value="80">
+    </div>
+  </footer>
+</div>
+<div class="modal" id="settings" hidden>
+  <div class="modal-card">
+    <h2>設定</h2>
+    <label class="field">
+      <span>YouTube Data API キー（任意）</span>
+      <input id="ytKey" placeholder="未設定" autocomplete="off" spellcheck="false">
+      <small id="ytInfo"></small>
+    </label>
+    <p class="help">キーを入れると、有名曲の YouTube 再生数を取得して「有名度」に反映します（1日あたり約90曲ずつ）。
+      キーは Google Cloud Console で「YouTube Data API v3」を有効にして作成します（無料枠内で使えます）。
+      キーはこのMacの中（~/.karaoke2mix）にだけ保存されます。</p>
+    <p class="help">キーがなくても、Apple Music 日本のトップ50とニコニコのボカロ人気曲の再生数で有名度を付けます。</p>
+    <div class="modal-actions"><button class="ghost" id="settingsCancel">閉じる</button><button class="play-all" id="settingsSave">保存</button></div>
+  </div>
+</div>
+<audio id="audio" crossorigin="anonymous" preload="auto"></audio>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
