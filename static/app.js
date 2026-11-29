@@ -53,6 +53,7 @@ function renderList() {
     const row = document.createElement("div");
     row.className = "row" + (S.cur && S.cur.id === t.id ? " playing" : "");
     row.dataset.id = t.id;
+    row.setAttribute("role", "button"); row.tabIndex = -1; row.setAttribute("aria-label", t.title);
     const kind = (t.title.match(KARAOKE_RE) || [""])[0];
     row.innerHTML = `
       <div class="n"><span>${i + 1}</span></div>
@@ -129,7 +130,11 @@ function prev() {
 /* ======================= engines ======================= */
 function setPos(v) { S.pos = v; S.posAt = performance.now(); }
 function curTime() { return S.pos + (S.playing ? Math.min(1.5, (performance.now() - (S.posAt || 0)) / 1000) : 0); }
-function nicoHint(show) { const h = $("#nicoHint"); if (h) h.hidden = !show; }
+function nicoHint(show) {
+  const h = $("#nicoHint"); if (!h) return;
+  if (show && h.hidden) toast("ニコニコの動画は、右の映像を1回クリックすると再生されます（⌘O の Chrome 版なら自動）");
+  h.hidden = !show;
+}
 const audio = $("#audio");
 let actx, analyser, freq;
 function ensureAudioGraph() {
@@ -197,6 +202,7 @@ function playAt(i) {
     nicoFrame.allow = "autoplay; fullscreen";
     nicoFrame.src = `${NICO_ORIGIN}/watch/${encodeURIComponent(t.media_ref)}?jsapi=1&playerId=1`;
     wrap.appendChild(nicoFrame); wrap.hidden = false;
+    setPlaying(false);   // shown as playing only once the player reports it
   }
   post(`/api/tracks/${encodeURIComponent(t.id)}/played`);
   t.play_count = (t.play_count || 0) + 1;

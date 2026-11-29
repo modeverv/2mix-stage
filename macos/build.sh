@@ -10,13 +10,21 @@ trap 'rm -rf "$TMP"' EXIT
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/server"
 
-echo "• compiling Swift"
-swiftc -O -o "$APP/Contents/MacOS/2MIX STAGE" macos/main.swift \
-  -framework AppKit -framework WebKit
+echo "• Electron runtime"
+if [ ! -d macos/electron/node_modules/electron/dist/Electron.app ]; then
+  npm install --prefix macos/electron --no-audit --no-fund >/dev/null
+  node macos/electron/node_modules/electron/install.js >/dev/null
+fi
+rmdir "$APP/Contents/MacOS" "$APP/Contents/Resources/server" "$APP/Contents/Resources" "$APP/Contents" "$APP" 2>/dev/null || true
+cp -R macos/electron/node_modules/electron/dist/Electron.app "$APP"
+mv "$APP/Contents/MacOS/Electron" "$APP/Contents/MacOS/2MIX STAGE"
+rm -f "$APP/Contents/Resources/default_app.asar"
 
-echo "• bundling server"
-cp ./*.py "$APP/Contents/Resources/server/"
-cp -R static "$APP/Contents/Resources/server/static"
+echo "• bundling app + server"
+mkdir -p "$APP/Contents/Resources/app/server"
+cp macos/electron/main.js macos/electron/package.json "$APP/Contents/Resources/app/"
+cp ./*.py "$APP/Contents/Resources/app/server/"
+cp -R static "$APP/Contents/Resources/app/server/static"
 
 echo "• icon"
 cat > "$TMP/icon.swift" <<'SWIFT'
@@ -43,27 +51,16 @@ for s in 16 32 128 256 512; do
   cp "$TMP/png/$s.png" "$TMP/AppIcon.iconset/icon_${s}x${s}.png"
   cp "$TMP/png/$((s*2)).png" "$TMP/AppIcon.iconset/icon_${s}x${s}@2x.png"
 done
-iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$TMP/AppIcon.iconset"
+iconutil -c icns -o "$APP/Contents/Resources/electron.icns" "$TMP/AppIcon.iconset"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>2MIX STAGE</string>
-  <key>CFBundleDisplayName</key><string>2MIX STAGE</string>
-  <key>CFBundleIdentifier</key><string>local.karaoke2mix.stage</string>
-  <key>CFBundleExecutable</key><string>2MIX STAGE</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Karaoke 2mix collector &amp; player</string>
-  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-</dict></plist>
-PLIST
+PL="$APP/Contents/Info.plist"
+plutil -replace CFBundleName -string "2MIX STAGE" "$PL"
+plutil -replace CFBundleDisplayName -string "2MIX STAGE" "$PL"
+plutil -replace CFBundleExecutable -string "2MIX STAGE" "$PL"
+plutil -replace CFBundleIdentifier -string "local.karaoke2mix.stage" "$PL"
+plutil -replace CFBundleShortVersionString -string "1.1.0" "$PL"
+plutil -replace LSApplicationCategoryType -string "public.app-category.music" "$PL"
+plutil -replace NSHumanReadableCopyright -string "Karaoke 2mix collector & player" "$PL"
 
 codesign --force --deep -s - "$APP" >/dev/null 2>&1 || true
 echo "✓ built: $APP"
