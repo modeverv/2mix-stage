@@ -56,7 +56,14 @@ def ensure_schema() -> None:
         c.execute("ALTER TABLE tracks ADD COLUMN fame INTEGER DEFAULT 0")
     if "song_key" not in cols:
         c.execute("ALTER TABLE tracks ADD COLUMN song_key TEXT DEFAULT ''")
+    scols = {r[1] for r in c.execute("PRAGMA table_info(songs)")}
+    if "yt_fetched" not in scols:   # when YouTube data on this row was last obtained from the API
+        c.execute("ALTER TABLE songs ADD COLUMN yt_fetched TEXT")
+        c.execute("UPDATE songs SET yt_fetched=COALESCE(yt_checked, updated_at) WHERE yt_views>0")
     c.commit()
+    import ytfame
+    ytfame.ensure_schema()
+    ytfame.expire()
 
 
 def norm(s: str) -> str:
@@ -116,15 +123,18 @@ def _upsert_song(title: str, artist: str, **vals) -> None:
                     sets.append("sources=?"); args.append(",".join(sorted(src)))
                 else:
                     sets.append(f"{k}=MAX({k},?)"); args.append(v)
+                    if k == "yt_views":
+                        sets.append("yt_fetched=?"); args.append(db.now())
             if artist and not row["artist"]:
                 sets.append("artist=?"); args.append(artist)
             sets.append("updated_at=?"); args.append(db.now())
             c.execute(f"UPDATE songs SET {','.join(sets)} WHERE key=?", (*args, key))
         else:
-            c.execute("INSERT INTO songs(key,title,artist,nico_views,yt_views,chart_rank,sources,updated_at) "
-                      "VALUES (?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO songs(key,title,artist,nico_views,yt_views,chart_rank,sources,updated_at,yt_fetched) "
+                      "VALUES (?,?,?,?,?,?,?,?,?)",
                       (key, title, artist, vals.get("nico_views", 0), vals.get("yt_views", 0),
-                       vals.get("chart_rank", 0), vals.get("source", ""), db.now()))
+                       vals.get("chart_rank", 0), vals.get("source", ""), db.now(),
+                       db.now() if vals.get("yt_views") else None))
         c.commit()
 
 
@@ -196,8 +206,8 @@ def youtube_enrich(log) -> None:
                 st = yt.call("videos", 1, part="statistics", id=",".join(ids))
                 views = max((int(v["statistics"].get("viewCount", 0)) for v in st.get("items", [])), default=0)
             with db._lock:
-                db.conn().execute("UPDATE songs SET yt_views=MAX(yt_views,?), yt_checked=? WHERE key=?",
-                                  (views, db.now(), s["key"]))
+                db.conn().execute("UPDATE songs SET yt_views=MAX(yt_views,?), yt_checked=?, yt_fetched=? WHERE key=?",
+                                  (views, db.now(), db.now(), s["key"]))
                 db.conn().commit()
         except ytfame.Quota:
             break
@@ -227,7 +237,7 @@ def discover_karaoke(log, added_cb) -> None:
 
 
 def run(log, added_cb) -> None:
-    ensure_schema()
+    ensure_schema()   # also drops YouTube data older than 30 days
     refresh_lists(log)
     recompute()
     youtube_enrich(log)

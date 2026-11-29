@@ -9,6 +9,10 @@ search.list is used sparingly: once a week to find chart playlists, and to
 resolve an artist's channel the first time we see that artist.
 
 Default quota is 10,000 units/day; we keep under YT_DAILY_BUDGET.
+
+YouTube API Services policy: API data (view counts, titles, channel info) must not be kept
+longer than 30 days without being refreshed. Harvest refreshes weekly; expire() deletes
+whatever was not refreshed within YT_RETENTION_DAYS.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import db
 
 API = "https://www.googleapis.com/youtube/v3"
 YT_DAILY_BUDGET = 8000
+YT_RETENTION_DAYS = 30
 ARTIST_PAGES = 6            # up to 300 most recent uploads per artist
 NEW_ARTISTS_PER_RUN = 25    # channel lookups (search.list, 100 units each)
 CHART_QUERIES = ["Top 100 Songs Japan", "Top 100 Music Videos Japan", "Weekly Top Songs Japan",
@@ -101,6 +106,34 @@ class YT:
 def ensure_schema() -> None:
     db.conn().executescript(SCHEMA)
     db.conn().commit()
+
+
+def expire() -> dict:
+    """Delete / clear YouTube-derived data not refreshed in the last YT_RETENTION_DAYS."""
+    cutoff = (datetime.now().astimezone() - timedelta(days=YT_RETENTION_DAYS)).isoformat(timespec="seconds")
+    c = db.conn()
+    out = {}
+    with db._lock:
+        out["videos"] = c.execute("DELETE FROM yt_videos WHERE fetched IS NULL OR fetched < ?", (cutoff,)).rowcount
+        out["artists"] = c.execute("DELETE FROM yt_artists WHERE harvested IS NULL OR harvested < ?", (cutoff,)).rowcount
+        # songs known only through YouTube: the row itself is API data
+        out["songs_deleted"] = c.execute(
+            "DELETE FROM songs WHERE sources='youtube' AND (yt_fetched IS NULL OR yt_fetched < ?)", (cutoff,)).rowcount
+        out["songs_cleared"] = c.execute(
+            "UPDATE songs SET yt_views=0, yt_checked=NULL, yt_fetched=NULL, "
+            "sources=TRIM(REPLACE(REPLACE(sources,'youtube',''),',,',','),',') "
+            "WHERE yt_fetched IS NOT NULL AND yt_fetched < ?", (cutoff,)).rowcount
+        # chart playlist ids are refreshed weekly; usage counters older than 2 days are useless
+        c.execute("DELETE FROM meta WHERE k LIKE 'yt_units:%' AND k < ?",
+                  ("yt_units:" + (date.today() - timedelta(days=2)).isoformat(),))
+        pl = json.loads(db.meta_get("yt_chart_playlists") or "{}")
+        if pl.get("date", "") < (date.today() - timedelta(days=YT_RETENTION_DAYS)).isoformat():
+            c.execute("DELETE FROM meta WHERE k='yt_chart_playlists'")
+        c.commit()
+    if any(out.values()):
+        import fame
+        fame.recompute()
+    return out
 
 
 # ------------------------------------------------------------------ title parsing
