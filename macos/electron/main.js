@@ -2,7 +2,7 @@
 // Starts the bundled Python server on a free port and shows the UI in a Chromium window.
 // Chromium is used (instead of WebKit) because niconico's embedded player needs third-party
 // cookies and scripted autoplay, which WebKit blocks.
-const { app, BrowserWindow, Menu, shell, dialog, screen } = require("electron");
+const { app, BrowserWindow, Menu, shell, dialog, screen, ipcMain } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -73,7 +73,10 @@ function createWindow() {
     title: "2MIX STAGE",
     backgroundColor: "#0b0a12",
     show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    webPreferences: {
+      contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      preload: path.join(__dirname, "preload.js"),
+    },
   });
   win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(
     '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0a12;color:#8e88a8;font:15px -apple-system">♪ 2MIX STAGE を起動中…</body>')}`);
@@ -96,6 +99,68 @@ function createWindow() {
     }
   });
 }
+
+// ---- key change inside the niconico embed (cross-origin frame: only the main process can reach it)
+// The player's <video> is routed  video → [shifter] → speakers  inside its own frame.
+// engine "hq" = Signalsmith Stretch (WASM), "lite" = built-in phase vocoder worklet.
+// ±0 bypasses the shifter. Returns {latency} so the page can keep lyrics in sync with what is heard.
+const NICO_PITCH = (semis, engine) => `(async (semis, engine) => {
+  const v = document.querySelector("video");
+  if (!v) return { error: "no-video" };
+  let k = window.__k2stage;
+  if (!k && !semis) return { latency: 0 };
+  if (!k || k.v !== v) {
+    const ctx = (k && k.ctx) || new AudioContext();
+    k = window.__k2stage = { ctx, v, src: ctx.createMediaElementSource(v), nodes: {}, lat: {} };
+    k.src.connect(ctx.destination);
+  }
+  const ctx = k.ctx;
+  if (semis && !k.nodes[engine]) {
+    if (engine === "hq") {
+      const n = await SignalsmithStretch(ctx); n.start();
+      k.nodes.hq = n; k.lat.hq = await n.latency();
+    } else {
+      const url = URL.createObjectURL(new Blob([window.__k2liteSrc], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(url);
+      k.nodes.lite = new AudioWorkletNode(ctx, "pitch-shifter", { outputChannelCount: [2] });
+      k.lat.lite = 1536 / ctx.sampleRate;
+    }
+  }
+  k.src.disconnect();
+  for (const n of Object.values(k.nodes)) { try { n.disconnect(); } catch (e) {} }
+  let latency = 0;
+  if (semis) {
+    const n = k.nodes[engine];
+    if (n.schedule) n.schedule({ semitones: semis }); else n.parameters.get("semitones").value = semis;
+    k.src.connect(n); n.connect(ctx.destination); latency = k.lat[engine];
+  } else {
+    k.src.connect(ctx.destination);
+  }
+  await ctx.resume();
+  return { latency };
+})(${JSON.stringify(semis)}, ${JSON.stringify(engine)})`;
+
+const libCache = {};
+function staticText(rel) {
+  if (!(rel in libCache)) libCache[rel] = fs.readFileSync(path.join(SERVER_DIR, "static", rel), "utf8");
+  return libCache[rel];
+}
+ipcMain.handle("nico-pitch", async (_e, semis, engine) => {
+  if (!win) return { error: "no-window" };
+  const frame = win.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith("https://embed.nicovideo.jp/"));
+  if (!frame) return { error: "no-frame" };
+  try {
+    if (semis) {
+      // load the engine's code into the player frame once
+      const has = await frame.executeJavaScript(engine === "hq" ? "typeof SignalsmithStretch === 'function'" : "!!window.__k2liteSrc");
+      if (!has) {
+        if (engine === "hq") await frame.executeJavaScript(staticText("vendor/SignalsmithStretch.js") + "\n;0");
+        else await frame.executeJavaScript(`window.__k2liteSrc = ${JSON.stringify(staticText("pitch-worklet.js"))}; 0`);
+      }
+    }
+    return await frame.executeJavaScript(NICO_PITCH(semis, engine), true);
+  } catch (e) { return { error: e.message }; }
+});
 
 function js(code) { if (win) win.webContents.executeJavaScript(code).catch(() => {}); }
 

@@ -22,7 +22,7 @@ rm -f "$APP/Contents/Resources/default_app.asar"
 
 echo "• bundling app + server"
 mkdir -p "$APP/Contents/Resources/app/server"
-cp macos/electron/main.js macos/electron/package.json "$APP/Contents/Resources/app/"
+cp macos/electron/main.js macos/electron/preload.js macos/electron/package.json "$APP/Contents/Resources/app/"
 cp ./*.py "$APP/Contents/Resources/app/server/"
 cp -R static "$APP/Contents/Resources/app/server/static"
 

@@ -68,6 +68,9 @@ def conn() -> sqlite3.Connection:
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        if "key_shift" not in {r[1] for r in _conn.execute("PRAGMA table_info(tracks)")}:
+            _conn.execute("ALTER TABLE tracks ADD COLUMN key_shift INTEGER DEFAULT 0")  # karaoke key, semitones
+            _conn.commit()
     return _conn
 
 
@@ -258,3 +261,9 @@ def tracks_without_lyrics(limit: int) -> list[dict]:
             """SELECT t.* FROM tracks t LEFT JOIN lyrics l ON l.track_id=t.id
                WHERE l.track_id IS NULL AND t.hidden=0
                ORDER BY t.favorite DESC, t.published_at DESC LIMIT ?""", (limit,)).fetchall()]
+
+
+def set_key(track_id: str, semitones: int) -> None:
+    with _lock:
+        conn().execute("UPDATE tracks SET key_shift=? WHERE id=?", (max(-12, min(12, int(semitones))), track_id))
+        conn().commit()

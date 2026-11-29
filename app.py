@@ -148,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
                     db.set_flag(tid, "hidden", 1 if b.get("value", True) else 0)
                 elif action == "played":
                     db.mark_played(tid)
+                elif action == "key":
+                    db.set_key(tid, int(b.get("value") or 0))
                 elif action == "duration":
                     db.set_duration(tid, int(b.get("seconds") or 0))
                 else:

@@ -47,7 +47,7 @@
         <div class="sub" id="viewSub">0 曲</div>
       </div>
       <div class="tools">
-        <label class="search"><span>⌕</span><input id="q" placeholder="曲名・作者・タグで検索" autocomplete="off"></label>
+        <label class="search"><span>⌕</span><input id="q" placeholder="曲名・作者・タグで検索" autocomplete="off"><button type="button" class="q-clear" id="qClear" title="キーワードを消す (Esc)" aria-label="キーワードを消す" hidden>✕</button></label>
         <select id="sort">
           <option value="new">新しい順</option>
           <option value="fame">有名度順</option>
@@ -67,37 +67,6 @@
       <button id="remoteBtn">🔎 「<b id="remoteQ"></b>」のオケをニコニコの全期間から探す</button>
     </div>
     <div class="list" id="list"></div>
-    <!-- karaoke / lyrics mode -->
-    <section class="karaoke" id="karaoke" hidden>
-      <div class="k-head">
-        <div class="k-meta">
-          <div class="k-src" id="kSrc">LYRICS</div>
-          <div class="k-match" id="kMatch">—</div>
-        </div>
-        <div class="k-tools">
-          <button class="ghost" id="kEarlier" title="歌詞を早める ([)">◀ 早く</button>
-          <span class="k-off" id="kOff">±0.0s</span>
-          <button class="ghost" id="kLater" title="歌詞を遅らせる (])">遅く ▶</button>
-          <button class="ghost" id="kPick">別の歌詞を選ぶ</button>
-          <button class="ghost" id="kEdit">貼り付け</button>
-          <button class="ghost" id="kClose" title="閉じる (L)">✕</button>
-        </div>
-      </div>
-      <div class="k-body" id="kBody"></div>
-      <div class="k-panel" id="kPanel" hidden>
-        <div class="k-panel-h">
-          <input id="kQuery" placeholder="曲名 アーティスト で検索">
-          <button class="ghost" id="kSearch">検索</button>
-          <button class="ghost" id="kPanelClose">✕</button>
-        </div>
-        <ul id="kCands"></ul>
-      </div>
-      <div class="k-panel" id="kEditor" hidden>
-        <div class="k-panel-h"><b>歌詞を貼り付け（LRC 形式 [mm:ss.xx] なら自動で流れます）</b><button class="ghost" id="kEditorClose">✕</button></div>
-        <textarea id="kText" spellcheck="false"></textarea>
-        <div style="text-align:right;margin-top:8px"><button class="play-all" id="kSave">保存</button></div>
-      </div>
-    </section>
     <div class="empty" id="empty" hidden>
       <div class="big">♪</div>
       <p>まだ曲がありません。<br>左の「新着を集める」を押すと、裏で集め始めます。</p>
@@ -123,10 +92,24 @@
       </div>
       <div class="orig" id="orig" hidden></div>
     </div>
-    <div class="upnext">
-      <div class="upnext-h">UP NEXT <button id="clearQueue" class="ghost tiny">クリア</button></div>
-      <ol id="queue"></ol>
-    </div>
+    <!-- lyrics: docked here by default, enlarged over the list with ⤢ / L -->
+    <section class="karaoke" id="karaoke">
+      <div class="k-head">
+        <div class="k-meta">
+          <div class="k-src" id="kSrc">LYRICS</div>
+          <div class="k-match" id="kMatch">—</div>
+        </div>
+        <div class="k-tools">
+          <button class="ghost" id="kEarlier" title="歌詞を早める ([)">◀ 早く</button>
+          <span class="k-off" id="kOff">±0.0s</span>
+          <button class="ghost" id="kLater" title="歌詞を遅らせる (])">遅く ▶</button>
+          <button class="ghost" id="kPick" title="別の歌詞を選ぶ">選び直す</button>
+          <button class="ghost" id="kEdit" title="歌詞を貼り付け">貼り付け</button>
+          <button class="ghost" id="kExpand" title="大きく表示 (L)">⤢</button>
+        </div>
+      </div>
+      <div class="k-body" id="kBody"></div>
+    </section>
   </section>
 
   <!-- ============ Player bar ============ -->
@@ -150,11 +133,31 @@
       </div>
     </div>
     <div class="bar-right">
-      <button class="lyr-btn" id="lyrBtn" title="歌詞を表示 (L)">🎤 歌詞</button>
+      <div class="key" title="キー（音程）: − / ＋ キー、0 で戻す">
+        <button id="keyDown" aria-label="キーを下げる">♭</button>
+        <span id="keyVal">KEY ±0</span>
+        <button id="keyUp" aria-label="キーを上げる">♯</button>
+      </div>
+      <button class="lyr-btn" id="lyrBtn" title="歌詞を大きく表示 (L)">🎤 歌詞を大きく</button>
       <span class="vu" id="vu"><i></i><i></i><i></i><i></i><i></i></span>
       <span>🔈</span><input type="range" id="vol" min="0" max="100" value="80">
     </div>
   </footer>
+</div>
+<div class="modal" id="kModal" hidden>
+      <div class="k-panel modal-card" id="kPanel" hidden>
+        <div class="k-panel-h">
+          <input id="kQuery" placeholder="曲名 アーティスト で検索">
+          <button class="ghost" id="kSearch">検索</button>
+          <button class="ghost" id="kPanelClose">✕</button>
+        </div>
+        <ul id="kCands"></ul>
+      </div>
+      <div class="k-panel modal-card" id="kEditor" hidden>
+        <div class="k-panel-h"><b>歌詞を貼り付け（LRC 形式 [mm:ss.xx] なら自動で流れます）</b><button class="ghost" id="kEditorClose">✕</button></div>
+        <textarea id="kText" spellcheck="false"></textarea>
+        <div style="text-align:right;margin-top:8px"><button class="play-all" id="kSave">保存</button></div>
+      </div>
 </div>
 <div class="modal" id="settings" hidden>
   <div class="modal-card">
@@ -167,12 +170,21 @@
     <p class="help">キーを入れると、有名曲の YouTube 再生数を取得して「有名度」に反映します（1日あたり約90曲ずつ）。
       キーは Google Cloud Console で「YouTube Data API v3」を有効にして作成します（無料枠内で使えます）。
       キーはこのMacの中（~/.karaoke2mix）にだけ保存されます。</p>
+    <label class="field">
+      <span>キー変更の方式</span>
+      <select id="pitchEngine">
+        <option value="hq">高音質（Signalsmith Stretch）</option>
+        <option value="lite">軽量（従来の方式）</option>
+      </select>
+      <small>曲を流しながら切り替えて聞き比べられます。</small>
+    </label>
     <p class="help">キーがなくても、Apple Music 日本のトップ50とニコニコのボカロ人気曲の再生数で有名度を付けます。</p>
     <div class="modal-actions"><button class="ghost" id="settingsCancel">閉じる</button><button class="play-all" id="settingsSave">保存</button></div>
   </div>
 </div>
 <audio id="audio" crossorigin="anonymous" preload="auto"></audio>
 <div class="toast" id="toast"></div>
+<script src="vendor/SignalsmithStretch.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -91,7 +91,18 @@ $("#nav").addEventListener("click", (e) => {
   document.querySelectorAll("#nav button").forEach((x) => x.classList.toggle("active", x === b));
   S.view = b.dataset.view; loadTracks();
 });
-let qT; $("#q").addEventListener("input", (e) => { clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value.trim(); syncRemote(); loadTracks(); }, 200); });
+let qT; $("#q").addEventListener("input", (e) => {
+  $("#qClear").hidden = !e.target.value;
+  clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value.trim(); syncRemote(); loadTracks(); }, 200);
+});
+function clearSearch() {
+  const q = $("#q"); clearTimeout(qT);
+  q.value = ""; $("#qClear").hidden = true;
+  if (S.q) { S.q = ""; syncRemote(); loadTracks(); }
+  q.focus();
+}
+$("#qClear").addEventListener("click", (e) => { e.preventDefault(); clearSearch(); });
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.value) { e.preventDefault(); clearSearch(); } });
 $("#sort").value = S.sort;
 $("#sort").addEventListener("change", (e) => { S.sort = e.target.value; savePrefs(); loadTracks(); });
 $("#playAll").addEventListener("click", () => S.tracks.length && playFromList(S.shuffle ? Math.floor(Math.random() * S.tracks.length) : 0));
@@ -106,13 +117,7 @@ function playFromList(idx) {
   }
   S.queue = q; playAt(idx);
 }
-function renderQueue() {
-  const ol = $("#queue");
-  const next = S.queue.slice(S.qi + 1, S.qi + 41);
-  ol.innerHTML = next.map((t, k) => `<li data-k="${S.qi + 1 + k}"><span>${esc(t.title)}</span></li>`).join("") || `<li style="pointer-events:none"><span>—</span></li>`;
-}
-$("#queue").addEventListener("click", (e) => { const li = e.target.closest("li[data-k]"); if (li) playAt(+li.dataset.k); });
-$("#clearQueue").addEventListener("click", () => { S.queue = S.cur ? [S.cur] : []; S.qi = S.cur ? 0 : -1; renderQueue(); });
+function renderQueue() {}   // queue is internal only (no UP NEXT UI)
 
 function next(auto = false) {
   if (!S.queue.length) return;
@@ -137,14 +142,98 @@ function nicoHint(show) {
 }
 const audio = $("#audio");
 let actx, analyser, freq;
+let mediaSrc = null;
+// Key change engines: "hq" = Signalsmith Stretch (WASM, high quality), "lite" = built-in phase vocoder.
+const PITCH = { engine: "hq", node: null, latency: 0, building: null };
+try { PITCH.engine = localStorage.getItem("2mix.pitchEngine") || "hq"; } catch {}
+
 function ensureAudioGraph() {
   if (actx) return;
   actx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = actx.createMediaElementSource(audio);
+  mediaSrc = actx.createMediaElementSource(audio);
   analyser = actx.createAnalyser(); analyser.fftSize = 512; analyser.smoothingTimeConstant = 0.82;
-  src.connect(analyser); analyser.connect(actx.destination);
+  mediaSrc.connect(analyser); analyser.connect(actx.destination);
   freq = new Uint8Array(analyser.frequencyBinCount);
 }
+
+async function buildPitch() {
+  if (PITCH.node) return PITCH.node;
+  if (PITCH.building) return PITCH.building;
+  ensureAudioGraph();
+  PITCH.building = (async () => {
+    let node;
+    if (PITCH.engine === "hq" && window.SignalsmithStretch) {
+      node = await SignalsmithStretch(actx);
+      node.start(); node.__running = true;
+      PITCH.latency = await node.latency();
+    } else {
+      await actx.audioWorklet.addModule("pitch-worklet.js");
+      node = new AudioWorkletNode(actx, "pitch-shifter", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      PITCH.latency = 1536 / actx.sampleRate;
+    }
+    PITCH.node = node; PITCH.building = null;
+    return node;
+  })();
+  return PITCH.building;
+}
+
+function pitchSet(node, semis) {
+  if (node.schedule) node.schedule({ semitones: semis });
+  else node.parameters.get("semitones").value = semis;
+}
+
+// piapro: route through the shifter only while a key change is active (±0 = untouched original)
+async function routePiapro() {
+  ensureAudioGraph();
+  const want = S.cur && S.cur.source === "piapro" && S.key !== 0;
+  const node = want ? await buildPitch() : PITCH.node;
+  mediaSrc.disconnect();
+  if (node) { try { node.disconnect(); } catch {} }
+  if (want) {
+    if (node.start && !node.__running) { node.start(); node.__running = true; }
+    pitchSet(node, S.key); mediaSrc.connect(node); node.connect(analyser);
+  } else {
+    mediaSrc.connect(analyser);
+    if (node && node.stop && node.__running) { node.stop(); node.__running = false; }   // idle shifter costs CPU
+  }
+  S.audioLatency = want ? PITCH.latency : 0;
+}
+
+async function setPitchEngine(engine) {
+  PITCH.engine = engine;
+  try { localStorage.setItem("2mix.pitchEngine", engine); } catch {}
+  if (PITCH.node) { try { PITCH.node.disconnect(); } catch {} PITCH.node = null; }
+  if (actx) await routePiapro();
+  if (S.cur && S.cur.source === "niconico" && nativeApp) applyKey();
+}
+
+/* ---------- key (pitch) ---------- */
+const nativeApp = window.native && window.native.isApp;
+function renderKey() {
+  $("#keyVal").textContent = `KEY ${S.key > 0 ? "+" : S.key < 0 ? "−" : "±"}${Math.abs(S.key)}`;
+  $(".key").classList.toggle("on", S.key !== 0);
+}
+function applyKey() {
+  const t = S.cur; if (!t) return;
+  if (t.source === "piapro") routePiapro();
+  else if (nativeApp) window.native.setNicoPitch(S.key, PITCH.engine)
+    .then((r) => { S.audioLatency = r && typeof r.latency === "number" ? r.latency : 0; }).catch(() => {});
+}
+function setKey(n, save = true) {
+  n = Math.max(-12, Math.min(12, n | 0));
+  if (S.cur && S.cur.source === "niconico" && !nativeApp && n !== 0) {
+    toast("ニコニコの曲のキー変更はアプリ版のみです"); return;
+  }
+  S.key = n; renderKey(); applyKey();
+  if (save && S.cur) {
+    S.cur.key_shift = n;
+    for (const x of S.tracks) if (x.id === S.cur.id) x.key_shift = n;
+    post(`/api/tracks/${encodeURIComponent(S.cur.id)}/key`, { value: n });
+  }
+}
+$("#keyDown").onclick = () => setKey(S.key - 1);
+$("#keyUp").onclick = () => setKey(S.key + 1);
+$("#keyVal").ondblclick = () => setKey(0);
 
 // --- niconico embed player (postMessage API) ---
 const NICO_ORIGIN = "https://embed.nicovideo.jp";
@@ -158,6 +247,7 @@ window.addEventListener("message", (e) => {
   const m = e.data || {};
   if (m.eventName === "loadComplete") {
     nicoSend("volumeChange", { volume: S.vol });
+    if (nativeApp && S.key) setTimeout(() => applyKey(), 300);
     nicoSend("play");
     const forId = S.cur.id;
     // WebKit (macOS app) refuses scripted play in a cross-origin frame: ask for one click on the video.
@@ -183,7 +273,8 @@ window.addEventListener("message", (e) => {
 
 function playAt(i) {
   if (i < 0 || i >= S.queue.length) return;
-  S.qi = i; S.cur = S.queue[i]; setPos(0); S.dur = S.cur.duration || 0; 
+  S.qi = i; S.cur = S.queue[i]; setPos(0); S.dur = S.cur.duration || 0;
+  S.key = S.cur.key_shift || 0; S.audioLatency = 0; renderKey();
   const t = S.cur;
   // tear down previous
   audio.pause(); audio.removeAttribute("src"); audio.load();
@@ -193,7 +284,7 @@ function playAt(i) {
   wrap.hidden = true;
 
   if (t.source === "piapro") {
-    ensureAudioGraph(); actx.resume();
+    ensureAudioGraph(); actx.resume(); routePiapro();
     audio.src = `/stream/${encodeURIComponent(t.id)}`;
     audio.volume = S.vol;
     audio.play().catch((err) => toast("再生できませんでした: " + err.message));
@@ -207,7 +298,7 @@ function playAt(i) {
   post(`/api/tracks/${encodeURIComponent(t.id)}/played`);
   t.play_count = (t.play_count || 0) + 1;
   renderNow(); renderQueue(); markPlayingRow(); updateTime();
-  if (K.open) loadLyrics(t);
+  loadLyrics(t);
   if (!$("#orig").hidden) toggleOriginals(true);
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || t.source, album: "2MIX STAGE", artwork: t.thumb ? [{ src: t.thumb }] : [] });
@@ -316,10 +407,13 @@ document.addEventListener("keydown", (e) => {
   else if (k === "arrowleft") seekTo(Math.max(0, S.pos - 5));
   else if (k === "/") { e.preventDefault(); $("#q").focus(); }
   else if (k === "l") toggleKaraoke();
+  else if (k === "-" || k === "_") setKey(S.key - 1);
+  else if (k === "=" || k === "+" || k === ";") setKey(S.key + 1);
+  else if (k === "0") setKey(0);
   else if (k === "o" && !e.metaKey) toggleOriginals();
   else if (k === "[") shiftOffset(0.5);
   else if (k === "]") shiftOffset(-0.5);
-  else if (k === "escape" && K.open) toggleKaraoke(false);
+  else if (k === "escape" && K.expanded) toggleKaraoke(false);
 });
 if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("play", togglePlay);
@@ -332,34 +426,44 @@ if ("mediaSession" in navigator) {
 const cv = $("#viz"), cx = cv.getContext("2d");
 const vuBars = [...document.querySelectorAll("#vu i")];
 let phase = 0;
-function draw() {
+let lastDraw = 0;
+function draw(now = 0) {
   requestAnimationFrame(draw);
-  karaokeTick();
-  const dpr = devicePixelRatio || 1, w = cv.clientWidth * dpr, h = cv.clientHeight * dpr;
+  karaokeTick();                                   // lyrics stay at full frame rate
+  // visualizer: 30 fps while playing, 8 fps idle, nothing while hidden or covered by the niconico video
+  if (document.hidden || !$("#nicoWrap").hidden) return;
+  if (now - lastDraw < (S.playing ? 33 : 125)) return;
+  lastDraw = now;
+  const dpr = Math.min(devicePixelRatio || 1, 1.5), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (!w || !h) return;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   cx.clearRect(0, 0, w, h);
-  const N = 96, cxp = w / 2, cyp = h / 2, R = Math.min(w, h) * 0.26;
-  let vals = new Array(N).fill(0);
+  const N = 96, cxp = w / 2, cyp = h / 2, R = Math.min(w, h) * 0.3;
+  const vals = new Array(N).fill(0);
   if (analyser && S.cur && S.cur.source === "piapro" && !audio.paused) {
     analyser.getByteFrequencyData(freq);
     for (let i = 0; i < N; i++) { const idx = Math.floor(Math.pow(i / N, 1.6) * (freq.length * 0.75)); vals[i] = freq[idx] / 255; }
   } else {
-    phase += S.playing ? 0.05 : 0.012;
+    phase += S.playing ? 0.1 : 0.05;
     for (let i = 0; i < N; i++) vals[i] = (S.playing ? 0.35 : 0.12) * (0.5 + 0.5 * Math.sin(phase + i * 0.35) * Math.sin(phase * 0.7 + i * 0.13));
   }
-  // glow ring
-  const g = cx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, "#39e5d0"); g.addColorStop(0.55, "#8b7bff"); g.addColorStop(1, "#ff4fa3");
-  cx.lineCap = "round"; cx.strokeStyle = g; cx.shadowColor = "#8b7bffaa"; cx.shadowBlur = 18 * dpr;
-  cx.lineWidth = Math.max(2, (w / N) * 0.9 * 0.55);
-  for (let i = 0; i < N; i++) {
-    const v = vals[i], a = (i / N) * Math.PI * 2 - Math.PI / 2, len = R * 0.08 + v * R * 0.95;
-    const x1 = cxp + Math.cos(a) * (R + 6 * dpr), y1 = cyp + Math.sin(a) * (R + 6 * dpr);
-    cx.globalAlpha = 0.35 + v * 0.65;
-    cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(x1 + Math.cos(a) * len, y1 + Math.sin(a) * len); cx.stroke();
+  if (!draw.grad || draw.gw !== w) {
+    draw.grad = cx.createLinearGradient(0, 0, w, h); draw.gw = w;
+    draw.grad.addColorStop(0, "#39e5d0"); draw.grad.addColorStop(0.55, "#8b7bff"); draw.grad.addColorStop(1, "#ff4fa3");
   }
-  cx.globalAlpha = 1; cx.shadowBlur = 0;
-  // bar VU meter
+  cx.lineCap = "round"; cx.strokeStyle = draw.grad;
+  const lw = Math.max(2, ((Math.PI * 2 * R) / N) * 0.5);
+  // two passes instead of shadowBlur (which was the main CPU cost): soft wide glow, then the crisp bar
+  for (const [width, alpha] of [[lw * 2.6, 0.18], [lw, 1]]) {
+    cx.lineWidth = width;
+    for (let i = 0; i < N; i++) {
+      const v = vals[i], a = (i / N) * Math.PI * 2 - Math.PI / 2, len = R * 0.08 + v * R * 0.85;
+      const x1 = cxp + Math.cos(a) * (R + 4 * dpr), y1 = cyp + Math.sin(a) * (R + 4 * dpr);
+      cx.globalAlpha = alpha * (0.35 + v * 0.65);
+      cx.beginPath(); cx.moveTo(x1, y1); cx.lineTo(x1 + Math.cos(a) * len, y1 + Math.sin(a) * len); cx.stroke();
+    }
+  }
+  cx.globalAlpha = 1;
   const level = vals.slice(4, 40).reduce((a, b) => a + b, 0) / 36;
   vuBars.forEach((b, i) => { b.style.height = `${Math.min(100, 15 + (vals[i * 7 + 3] || level) * 95)}%`; });
 }
@@ -406,7 +510,7 @@ $("#remoteBtn").addEventListener("click", async () => {
 });
 
 /* ======================= karaoke / lyrics ======================= */
-const K = { open: false, data: null, lines: [], idx: -2, forId: null };
+const K = { expanded: false, data: null, lines: [], idx: -2, forId: null };
 function parseLRC(txt) {
   const out = [];
   for (const raw of txt.split(/\r?\n/)) {
@@ -418,14 +522,18 @@ function parseLRC(txt) {
   return out.sort((a, b) => a.t - b.t);
 }
 function toggleKaraoke(force) {
-  K.open = force === undefined ? !K.open : force;
-  $("#karaoke").hidden = !K.open;
-  $("#lyrBtn").classList.toggle("on", K.open);
-  if (K.open && S.cur && K.forId !== S.cur.id) loadLyrics(S.cur);
-  if (K.open && !S.cur) renderLyrics();
+  // lyrics always show in the right panel; this moves them over the list, bigger
+  K.expanded = force === undefined ? !K.expanded : force;
+  const el = $("#karaoke");
+  if (K.expanded) $(".main").appendChild(el); else $(".stage").appendChild(el);
+  el.classList.toggle("expanded", K.expanded);
+  $("#lyrBtn").classList.toggle("on", K.expanded);
+  $("#lyrBtn").textContent = K.expanded ? "🎤 歌詞を戻す" : "🎤 歌詞を大きく";
+  $("#kExpand").textContent = K.expanded ? "✕" : "⤢";
+  K.idx = -2;
 }
 $("#lyrBtn").onclick = () => toggleKaraoke();
-$("#kClose").onclick = () => toggleKaraoke(false);
+$("#kExpand").onclick = () => toggleKaraoke();
 
 async function loadLyrics(t, refresh) {
   K.forId = t.id; K.data = { status: "loading" }; K.lines = []; renderLyrics();
@@ -438,7 +546,7 @@ function setLyrics(d) {
 }
 function renderLyrics() {
   const d = K.data || {}, t = S.cur, body = $("#kBody");
-  $("#kSrc").textContent = t ? `LYRICS ・ ${t.title}` : "LYRICS";
+  $("#kSrc").textContent = K.expanded && t ? `LYRICS ・ ${t.title}` : "LYRICS";
   $("#kMatch").textContent =
     d.status === "loading" ? "歌詞を探しています…" :
     d.provider === "lrclib" ? `LRCLIB: ${d.match_title} / ${d.match_artist}${K.lines.length ? "（時間同期）" : "（同期なし）"}` :
@@ -458,8 +566,8 @@ function renderLyrics() {
   }
 }
 function karaokeTick() {
-  if (!K.open || !K.lines.length) return;
-  const t = curTime() + ((K.data && K.data.offset_sec) || 0);
+  if (!K.lines.length) return;
+  const t = curTime() - (S.audioLatency || 0) + ((K.data && K.data.offset_sec) || 0);
   let i = -1;
   for (let k = 0; k < K.lines.length; k++) { if (K.lines[k].t <= t) i = k; else break; }
   const box = $("#kLines"); if (!box) return;
@@ -487,7 +595,7 @@ $("#kEarlier").onclick = () => shiftOffset(0.5);   // show lines earlier
 $("#kLater").onclick = () => shiftOffset(-0.5);
 async function openPicker() {
   if (!S.cur) return;
-  $("#kEditor").hidden = true; $("#kPanel").hidden = false;
+  $("#kEditor").hidden = true; $("#kPanel").hidden = false; $("#kModal").hidden = false;
   const g = (K.data && K.data.guess) || {};
   if (!$("#kQuery").value || K.pickFor !== S.cur.id) $("#kQuery").value = `${g.track || ""} ${g.artist || ""}`.trim();
   K.pickFor = S.cur.id; searchCands();
@@ -502,24 +610,26 @@ async function searchCands() {
 $("#kPick").onclick = openPicker;
 $("#kSearch").onclick = searchCands;
 $("#kQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") searchCands(); e.stopPropagation(); });
-$("#kPanelClose").onclick = () => ($("#kPanel").hidden = true);
+function closeKModal() { $("#kModal").hidden = true; $("#kPanel").hidden = true; $("#kEditor").hidden = true; }
+$("#kPanelClose").onclick = closeKModal;
+$("#kModal").addEventListener("click", (e) => { if (e.target.id === "kModal") closeKModal(); });
 $("#kCands").addEventListener("click", async (e) => {
   const li = e.target.closest("li[data-id]"); if (!li || !S.cur) return;
   const d = await post(`/api/lyrics/${encodeURIComponent(S.cur.id)}`, { lrclib_id: +li.dataset.id });
   if (d.error) return toast("取得に失敗しました");
-  $("#kPanel").hidden = true; setLyrics(d); toast("歌詞を切り替えました");
+  closeKModal(); setLyrics(d); toast("歌詞を切り替えました");
 });
 function openEditor() {
   if (!S.cur) return;
-  $("#kPanel").hidden = true; $("#kEditor").hidden = false;
+  $("#kPanel").hidden = true; $("#kEditor").hidden = false; $("#kModal").hidden = false;
   $("#kText").value = (K.data && (K.data.synced || K.data.plain)) || "";
 }
 $("#kEdit").onclick = openEditor;
-$("#kEditorClose").onclick = () => ($("#kEditor").hidden = true);
+$("#kEditorClose").onclick = closeKModal;
 $("#kText").addEventListener("keydown", (e) => e.stopPropagation());
 $("#kSave").onclick = async () => {
   const d = await post(`/api/lyrics/${encodeURIComponent(S.cur.id)}`, { text: $("#kText").value });
-  $("#kEditor").hidden = true; setLyrics(d); toast("歌詞を保存しました");
+  closeKModal(); setLyrics(d); toast("歌詞を保存しました");
 };
 
 /* ======================= settings ======================= */
@@ -530,6 +640,8 @@ async function openSettings() {
   $("#settings").hidden = false;
 }
 $("#settingsBtn").onclick = openSettings;
+$("#pitchEngine").value = PITCH.engine;
+$("#pitchEngine").addEventListener("change", (e) => { setPitchEngine(e.target.value); toast(e.target.value === "hq" ? "キー変更: 高音質モード" : "キー変更: 軽量モード"); });
 $("#settingsCancel").onclick = () => ($("#settings").hidden = true);
 $("#ytKey").addEventListener("keydown", (e) => e.stopPropagation());
 $("#settingsSave").onclick = async () => {
@@ -540,5 +652,6 @@ $("#settingsSave").onclick = async () => {
 };
 
 /* ======================= boot ======================= */
-setVol(S.vol); syncModeButtons(); draw();
+S.key = 0; renderKey();
+setVol(S.vol); syncModeButtons(); renderLyrics(); draw();
 loadStats(); loadTracks(); pollStatus();
