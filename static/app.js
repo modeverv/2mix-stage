@@ -549,7 +549,7 @@ function renderLyrics() {
   $("#kSrc").textContent = K.expanded && t ? `LYRICS ・ ${t.title}` : "LYRICS";
   $("#kMatch").textContent =
     d.status === "loading" ? "歌詞を探しています…" :
-    d.provider === "lrclib" ? `LRCLIB: ${d.match_title} / ${d.match_artist}${K.lines.length ? "（時間同期）" : "（同期なし）"}` :
+    (d.provider || "").startsWith("lrclib") ? `LRCLIB: ${d.match_title} / ${d.match_artist}${K.lines.length ? "（時間同期）" : "（同期なし）"}` :
     d.provider === "manual" ? "手入力の歌詞" : t ? `「${(d.guess || {}).track || t.title}」の歌詞は見つかりませんでした` : "曲を再生すると歌詞が出ます";
   $("#kOff").textContent = `${(d.offset_sec || 0) >= 0 ? "+" : ""}${(d.offset_sec || 0).toFixed(1)}s`;
   if (K.lines.length) {
