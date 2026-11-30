@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2MIX STAGE デンモク talks to the desktop app over plain http on the home LAN
+     (http://192.168.x.x:8766 etc.). LAN addresses can't be listed per domain, so cleartext is allowed. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

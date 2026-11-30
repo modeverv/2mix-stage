@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="format-detection" content="telephone=no">
+<title>2MIX STAGE デンモク</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap" id="main">
+  <header class="brand">
+    <img src="img/icon.png" alt="" class="logo" width="88" height="88">
+    <h1><span class="grad">2MIX STAGE</span><small>デンモク</small></h1>
+    <p class="lead">デスクトップの 2MIX STAGE につないで、<br>スマホ・タブレットから曲を予約しよう</p>
+  </header>
+
+  <!-- last server -->
+  <section class="card resume" id="resume" hidden>
+    <div class="resume-head">
+      <span class="dot"></span>
+      <div class="resume-t">
+        <small>前回の接続先</small>
+        <b id="resumeHost">192.168.1.23:8766</b>
+      </div>
+    </div>
+    <div class="auto" id="auto" hidden>
+      <div class="ring"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><circle class="fg" id="ringFg" cx="20" cy="20" r="17"/></svg><b id="autoSec">3</b></div>
+      <span>まもなく自動で接続します</span>
+      <button class="ghost sm" id="autoCancel">キャンセル</button>
+    </div>
+    <button class="btn primary" id="bResume">前回の 2MIX STAGE に接続</button>
+  </section>
+
+  <!-- QR -->
+  <section class="card">
+    <button class="btn qr" id="bScan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4M15 3h4a2 2 0 0 1 2 2v4M21 15v4a2 2 0 0 1-2 2h-4M9 21H5a2 2 0 0 1-2-2v-4"/><rect x="7" y="7" width="4" height="4" rx=".6"/><rect x="13" y="7" width="4" height="4" rx=".6"/><rect x="7" y="13" width="4" height="4" rx=".6"/><path d="M14 14h3v3M14 17h.01"/></svg>
+      QR コードを読み取る
+    </button>
+    <p class="note">デスクトップの 2MIX STAGE で<br>「<b>スマホ・タブレットで操作</b>」を ON にすると QR コードが表示されます</p>
+  </section>
+
+  <div class="or"><span>または手入力</span></div>
+
+  <!-- manual -->
+  <form class="card form" id="form" autocomplete="off" novalidate>
+    <label>
+      <span>アドレス</span>
+      <input id="fHost" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="例）192.168.1.23:8766">
+    </label>
+    <label>
+      <span>接続コード</span>
+      <input id="fToken" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="QR の下に表示されているコード">
+    </label>
+    <p class="ferr" id="fErr" hidden></p>
+    <button class="btn primary" type="submit">接続</button>
+  </form>
+
+  <section class="opts">
+    <label class="sw">
+      <input type="checkbox" id="optAuto" checked>
+      <i></i>
+      <span>起動時に前回の接続先へ自動で接続</span>
+    </label>
+    <p class="howback" id="howBack">デンモク画面からこの画面へ戻るには：<b>画面の左端から右へスワイプ</b></p>
+  </section>
+</main>
+
+<!-- connecting / error overlay -->
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-card" id="busy" hidden>
+    <div class="spin"></div>
+    <b>接続しています…</b>
+    <small id="busyHost"></small>
+    <button class="ghost" id="busyCancel">キャンセル</button>
+  </div>
+  <div class="sheet-card err" id="err" hidden>
+    <div class="err-ic">!</div>
+    <b id="errTitle">2MIX STAGE が見つかりません</b>
+    <p id="errMsg"></p>
+    <ul class="hints" id="errHints"></ul>
+    <div class="row">
+      <button class="btn primary" id="errRetry">もう一度</button>
+      <button class="btn ghost" id="errChange">接続先を変える</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/capacitor.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

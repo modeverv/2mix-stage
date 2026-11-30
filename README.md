@@ -157,6 +157,22 @@ YouTube の再生数・Apple Music のチャート・ボカロの再生数から
 
 <br>
 
+## 📲 スマホ・タブレットでデンモク
+
+家の Wi-Fi につながった iPhone・iPad・Android が、そのままデンモクになります（アプリのインストールは不要）。
+
+1. メニュー「表示 › スマホ・タブレットでデンモク…」（または右上の「📲 スマホ・タブレット」）を開く
+2. 「LAN 接続を許可」をオンにすると QR コードが出ます
+3. スマホ・タブレットのカメラで読み取って、出てきたリンクを開く — それだけです
+
+- スマホでは下にリモコン、タブレットでは「検索｜予約リスト」の 2 列で表示します
+- 「共有 › ホーム画面に追加」で、アプリのように開けます
+- QR コードの中の接続コードを知っている端末だけが操作できます。「コードを作り直す」で今までの端末は使えなくなります
+- 初めてオンにしたとき macOS が受信接続を許可するか聞いてきたら「許可」を選んでください
+- ポートは 8766（ダイアログで変更できます）。しくみは [docs/mobile-remote.md](docs/mobile-remote.md)
+
+<br>
+
 ## 🚀 はじめかた
 
 [**Releases**](https://github.com/modeverv/2mix-stage/releases) から、お使いの OS のファイルをダウンロードして開くだけです。Python などのインストールは要りません。
@@ -203,7 +219,7 @@ macos/build.sh --install                       # dist/2MIX STAGE.app を作っ�
 
   Finder で `run.command` をダブルクリックしても起動できます。オプション：`--port 9000`、`--no-open`、`--no-collect`
 
-- ブラウザ版の歌う画面とデンモクは `http://localhost:8765/?mode=sing` と `http://localhost:8765/denmoku.html` を別々に開きます（同じブラウザの中だけで連携します）
+- ブラウザ版の歌う画面とデンモクは `http://localhost:8765/?mode=sing` と `http://localhost:8765/denmoku.html` を別々に開きます（サーバー経由で連携するので、別のブラウザやスマホからでも操作できます）
 - ニコニコの曲のキー変更は、アプリ版だけでできます
 
 </details>
@@ -241,13 +257,13 @@ flowchart LR
     D[デンモク<br>検索・予約・リモコン]
   end
   N & P & F & L --> A --> S
-  A <--> SW
-  A <--> D
-  D <-. BroadcastChannel .-> SW
+  A <-- SSE --> SW
+  A <-- SSE --> D
+  Phone[スマホ・タブレット<br>デンモク] <-- Wi-Fi / SSE --> A
 ```
 
 - 音源ファイルは保存しません。ニコニコは公式の埋め込みプレイヤー、ピアプロは試聴用 MP3 をその場でストリーミングします
-- 予約リストはサーバー（SQLite）に、リアルタイムの操作は BroadcastChannel で受け渡します（[docs/two-window-protocol.md](docs/two-window-protocol.md)）
+- 予約リストはサーバー（SQLite）に。リモコン操作と演奏状態はサーバーが中継します（HTTP + Server-Sent Events、[docs/mobile-remote.md](docs/mobile-remote.md)）
 - アプリは Electron（Chromium）製です。WebKit ではニコニコの埋め込みが自動再生できないため、Chromium にしています
 
 <br>

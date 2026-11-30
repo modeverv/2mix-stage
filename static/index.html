@@ -78,6 +78,7 @@
     <div class="stage-head">
       <button class="ghost" id="singBtn" title="映像と歌詞だけの大画面 (K)">🎤 歌うモード</button>
       <button class="ghost" id="denBtn" title="予約・リモコン用のデンモク画面を開く">📱 デンモク<b id="denCount" hidden></b></button>
+      <button class="ghost" id="pairBtn" title="スマホ・タブレットをデンモクにする（QR コード）">📲 スマホ・タブレット</button>
     </div>
     <div class="stage-art" id="stageArt">
       <canvas id="viz"></canvas>
@@ -128,6 +129,7 @@
       <button class="sc" id="sSkip" title="演奏中止して次の予約へ (N)">⏭ 演奏中止</button>
       <div class="key sc-key"><button id="sKeyDown" aria-label="キーを下げる">♭</button><span id="sKeyVal">KEY ±0</span><button id="sKeyUp" aria-label="キーを上げる">♯</button></div>
       <button class="sc" id="sDen" title="デンモクを開く">📱 デンモク</button>
+      <button class="sc" id="sPair" title="スマホ・タブレットで操作（QR コード）">📲 スマホ</button>
       <button class="sc" id="sExit" title="通常モードに戻る (Esc)">✕ 通常モード</button>
     </div>
   </section>
@@ -204,9 +206,44 @@
     <div class="modal-actions"><button class="ghost" id="settingsCancel">閉じる</button><button class="play-all" id="settingsSave">保存</button></div>
   </div>
 </div>
+<div class="modal" id="pairing" hidden>
+  <div class="modal-card pair-card" role="dialog" aria-labelledby="pairTitle">
+    <div class="pair-h">
+      <h2 id="pairTitle">📱 スマホ・タブレットで操作</h2>
+      <button class="ghost" id="pairClose" aria-label="閉じる">✕</button>
+    </div>
+    <label class="pair-toggle">
+      <input type="checkbox" id="pairOn">
+      <span class="sw" aria-hidden="true"></span>
+      <span><b>LAN 接続を許可</b><small>同じ Wi-Fi のスマホ・タブレットがデンモクになります（曲の検索・予約・リモコン）</small></span>
+    </label>
+    <div class="pair-body" id="pairBody">
+      <div class="pair-qr" id="pairQr"><span>LAN 接続はオフです</span></div>
+      <div class="pair-side">
+        <ol class="pair-steps">
+          <li>スマホ・タブレットをこのパソコンと<b>同じ Wi-Fi</b> に接続</li>
+          <li><b>iPhone / iPad</b>: カメラで QR コードを読み取り、出てきたリンクを開く</li>
+          <li><b>Android</b>: 同じくカメラ（または Google レンズ）で読み取る</li>
+          <li><b>アプリ版</b>: 「2MIX STAGE デンモク」アプリ（mobile）で「QR を読み取る」</li>
+        </ol>
+        <p class="pair-tip">ホーム画面に追加すると、アプリのように開けます（iPhone は 共有 › ホーム画面に追加）。</p>
+      </div>
+    </div>
+    <div class="pair-urls" id="pairUrls"></div>
+    <div class="pair-row">
+      <label class="pair-port">ポート <input id="pairPort" type="number" min="1024" max="65535" inputmode="numeric"></label>
+      <button class="ghost" id="pairRegen" title="今までのスマホ・タブレットは読み取り直しが必要になります">🔄 コードを作り直す</button>
+    </div>
+    <p class="pair-err" id="pairErr" hidden></p>
+    <p class="help pair-fw">🛡 macOS が「受信ネットワーク接続を受け入れますか？」と聞いてきたら<b>「許可」</b>を選んでください（ファイアウォール）。
+      つながらないときは システム設定 › ネットワーク › ファイアウォール で 2MIX STAGE（または python3）を許可してください。
+      QR コードを知っている人だけが操作できます。気になるときは「コードを作り直す」。</p>
+  </div>
+</div>
 <audio id="audio" crossorigin="anonymous" preload="auto"></audio>
 <div class="toast" id="toast"></div>
 <script src="vendor/SignalsmithStretch.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

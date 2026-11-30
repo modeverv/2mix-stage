@@ -4,7 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>デンモク — 2MIX STAGE</title>
+<meta name="theme-color" content="#0b0a12">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="デンモク">
+<meta name="format-detection" content="telephone=no">
 <link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="denmoku.css">
 </head>
 <body>
@@ -21,8 +30,11 @@
     </div>
     <div class="np-line quiet" id="npLine">♪</div>
     <div class="prog" id="prog" title="タップでシーク"><div class="prog-bar"><i id="progFill"></i></div><span id="tPos">0:00</span><span id="tDur">0:00</span></div>
-    <div class="offline" id="offline" hidden>歌う画面が開いていません<small>メニュー 表示 › カラオケモード（⌘K）で開けます。予約はできます。</small></div>
+    <div class="offline" id="offline" hidden><span id="offTitle">歌う画面が開いていません</span><small id="offSub">デスクトップの 2MIX STAGE で 表示 › カラオケモード（⌘K）を選ぶと開きます。予約はできます。</small></div>
+  </header>
 
+  <!-- ============ remote: top on tablets / desktop, bottom dock on phones ============ -->
+  <section class="dock" id="dock" aria-label="リモコン">
     <div class="remote" id="remote">
       <button class="rb play" id="bToggle" title="再生 / 一時停止"><span id="toggleIcon">▶</span><small>再生</small></button>
       <button class="rb" id="bRestart" title="最初から"><span>⏮</span><small>最初から</small></button>
@@ -44,13 +56,14 @@
         <button class="pill" id="lEarly" title="歌詞を 0.5 秒早く">早く</button>
         <button class="pill" id="lLate" title="歌詞を 0.5 秒遅く">遅く</button>
       </div>
+      <button class="rb more" id="bMore" title="音量・歌詞タイミングなど" aria-expanded="false"><span>⋯</span><small>もっと</small></button>
     </div>
+  </section>
 
-    <nav class="tabs" id="tabs">
-      <button data-tab="search" class="on">🔍 検索</button>
-      <button data-tab="queue">予約リスト <span class="count" id="qCount">0</span></button>
-    </nav>
-  </header>
+  <nav class="tabs" id="tabs">
+    <button data-tab="search" class="on">🔍 検索</button>
+    <button data-tab="queue">予約リスト <span class="count zero" id="qCount">0</span></button>
+  </nav>
 
   <!-- ============ panes ============ -->
   <main class="panes">

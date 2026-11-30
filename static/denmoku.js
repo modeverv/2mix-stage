@@ -1,12 +1,17 @@
 "use strict";
 // デンモク — search / reserve / remote-control the 歌う画面.
-// Contract with the player: docs/two-window-protocol.md (BroadcastChannel "2mix-stage" + /api/queue).
+// Same page for the desktop window, a phone / tablet browser and the mobile app shell.
+// Contract: docs/mobile-remote.md (the desktop server is the hub: POST /api/remote/cmd, SSE /api/remote/events).
 const $ = (s) => document.querySelector(s);
-const api = (p, opt) => fetch(p, opt).then((r) => r.json().then((j) => {
-  if (!r.ok) throw new Error(j && j.error ? j.error : `HTTP ${r.status}`);
-  return j;
-}));
-const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const CLIENT = Math.random().toString(36).slice(2, 10);   // lets us skip the echo of our own queue changes
+const api = (p, opt) => fetch(p, { credentials: "same-origin", ...opt }).then((r) => {
+  if (r.status === 401) { unpaired(); throw new Error("コードが無効です"); }
+  return r.json().then((j) => {
+    if (!r.ok) throw new Error(j && j.error ? j.error : `HTTP ${r.status}`);
+    return j;
+  });
+});
+const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json", "X-K2-Client": CLIENT }, body: JSON.stringify(body || {}) });
 
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,45 +27,99 @@ const D = {
   st: null,                  // last player state
   stAt: 0,                   // when it arrived
   connected: null,           // null = unknown yet
+  server: true,              // the desktop server answers
   volDragging: false,
+  more: false,               // phone dock expanded
 };
 try { Object.assign(D, JSON.parse(localStorage.getItem("2mix.denmoku") || "{}"), { tracks: [], shown: PAGE }); } catch {}
-const savePrefs = () => { try { localStorage.setItem("2mix.denmoku", JSON.stringify({ view: D.view, sort: D.sort })); } catch {} };
+const savePrefs = () => { try { localStorage.setItem("2mix.denmoku", JSON.stringify({ view: D.view, sort: D.sort, more: D.more })); } catch {} };
 
 let toastT;
 function toast(msg) { const el = $("#toast"); el.textContent = msg; el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 2000); }
 
-/* ======================= channel ======================= */
-const ch = "BroadcastChannel" in window ? new BroadcastChannel("2mix-stage") : null;
-const send = (msg) => { if (ch) ch.postMessage(msg); };
-const cmd = (name, value) => send(value === undefined ? { type: "cmd", cmd: name } : { type: "cmd", cmd: name, value });
-if (ch) ch.onmessage = (e) => {
-  const m = e.data || {};
-  if (m.type === "state") onState(m);
-  else if (m.type === "queue-changed") loadQueue();
-};
+/* ======================= hub (docs/mobile-remote.md §3) ======================= */
+const cmd = (name, value) => post("/api/remote/cmd", value === undefined ? { cmd: name } : { cmd: name, value })
+  .then((r) => { serverOk(true); if (r && r.players === 0) setConnected(false); })
+  .catch((e) => { if (!/コード/.test(e.message)) serverOk(false); });
 
-// connection: ask for a state every few seconds; no answer within 2 s → no player window
-let helloAt = 0;
-function hello() {
-  helloAt = Date.now();
-  send({ type: "hello" });
-  setTimeout(() => setConnected(D.stAt >= helloAt), 2000);
+const HUB = { es: null, errors: 0, poll: null, retry: null };
+function onHub(m) {
+  if (!m || !m.type) return;
+  serverOk(true);
+  if (m.type === "state") onState(m);
+  else if (m.type === "queue-changed") { if (m.src !== CLIENT) loadQueue(); }
+  else if (m.type === "player-gone") setConnected(false);
 }
-function setConnected(on) {
-  if (D.connected === on) return;
+function connectHub() {
+  clearTimeout(HUB.retry);
+  if (HUB.es) { try { HUB.es.close(); } catch {} HUB.es = null; }
+  if (!("EventSource" in window)) return startPolling();
+  const es = HUB.es = new EventSource("/api/remote/events?role=remote");
+  es.onopen = () => { HUB.errors = 0; serverOk(true); stopPolling(); cmd("hello"); };
+  es.onmessage = (e) => { HUB.errors = 0; let m; try { m = JSON.parse(e.data); } catch { return; } onHub(m); };
+  es.onerror = () => {
+    // the browser retries by itself; after a few failures fall back to polling and try SSE again later
+    if (++HUB.errors >= 3 || es.readyState === 2) {
+      es.close(); if (HUB.es === es) HUB.es = null;
+      startPolling();
+      HUB.retry = setTimeout(connectHub, 20000);
+    }
+  };
+}
+function startPolling() {
+  if (HUB.poll) return;
+  const tick = async () => {
+    try {
+      const st = await api("/api/remote/state");
+      serverOk(true);
+      if (st && st.age != null && st.age < 5) onState(st);
+    } catch (e) { if (!/コード/.test(e.message)) serverOk(false); }
+  };
+  tick(); HUB.poll = setInterval(tick, 2000);
+}
+function stopPolling() { clearInterval(HUB.poll); HUB.poll = null; }
+
+// connection light: connected while a fresh player state (age < 5 s) arrived recently
+function checkConnected() { setConnected(!!D.stAt && Date.now() - D.stAt < 5000); }
+function serverOk(on) {
+  if (D.server === on) return;
+  D.server = on;
+  if (!on) setConnected(false, true); else renderConn();
+}
+function setConnected(on, force) {
+  if (D.connected === on && !force) return;
   D.connected = on;
+  if (!on) { D.st = null; D.stAt = 0; renderState(); }
+  renderConn();
+}
+function renderConn() {
+  const on = !!D.connected;
   $("#conn").classList.toggle("on", on); $("#conn").classList.toggle("off", !on);
-  $("#connText").textContent = on ? "歌う画面と接続中" : "未接続";
+  $("#connText").textContent = on ? "歌う画面と接続中" : D.server ? "歌う画面なし" : "接続できません";
   $("#offline").hidden = on;
+  if (!D.server) {
+    $("#offTitle").textContent = "デスクトップの 2MIX STAGE に接続できません";
+    $("#offSub").textContent = "2MIX STAGE が起動しているか、同じ Wi-Fi に接続しているか確認してください。";
+  } else {
+    $("#offTitle").textContent = "歌う画面が開いていません";
+    $("#offSub").textContent = "デスクトップの 2MIX STAGE で 表示 › カラオケモード（⌘K）を選ぶと開きます。予約はできます。";
+  }
   $("#remote").classList.toggle("dim", !on);
-  if (!on) { D.st = null; renderState(); }
+}
+let unpairedShown = false;
+function unpaired() {
+  if (unpairedShown) return; unpairedShown = true;
+  D.server = false; setConnected(false, true);
+  $("#offTitle").textContent = "接続コードが変わりました";
+  $("#offSub").textContent = "デスクトップの 2MIX STAGE（表示 › スマホ・タブレットでデンモク…）に表示された QR コードを読み取り直してください。";
+  stopPolling(); if (HUB.es) { HUB.es.close(); HUB.es = null; }
+  clearTimeout(HUB.retry);
 }
 
 /* ======================= player state ======================= */
 function onState(m) {
-  D.st = m; D.stAt = Date.now();
-  if (D.connected !== true) setConnected(true);
+  D.st = m; D.stAt = Date.now() - Math.max(0, Number(m.age) || 0) * 1000;
+  checkConnected();
   renderState();
 }
 function renderState() {
@@ -103,8 +162,22 @@ $("#kReset").onclick = () => setKey(0);
 $("#lEarly").onclick = () => { cmd("lyrics-offset", 0.5); toast("歌詞を 0.5 秒早く"); };
 $("#lLate").onclick = () => { cmd("lyrics-offset", -0.5); toast("歌詞を 0.5 秒遅く"); };
 const vol = $("#vol");
-vol.addEventListener("input", () => { D.volDragging = true; setVol(Number(vol.value)); cmd("vol", Number(vol.value)); });
-vol.addEventListener("change", () => { D.volDragging = false; });
+let volT = null, volLast = 0;
+function sendVol() {   // at most ~8 commands/s while dragging, always the final value
+  clearTimeout(volT);
+  const wait = 120 - (Date.now() - volLast);
+  if (wait > 0) { volT = setTimeout(sendVol, wait); return; }
+  volLast = Date.now(); cmd("vol", Number(vol.value));
+}
+vol.addEventListener("input", () => { D.volDragging = true; setVol(Number(vol.value)); sendVol(); });
+vol.addEventListener("change", () => { D.volDragging = false; sendVol(); });
+function setMore(on) {
+  D.more = !!on;
+  $("#dock").classList.toggle("open", D.more);
+  $("#bMore").setAttribute("aria-expanded", String(D.more));
+  $("#bMore small").textContent = D.more ? "閉じる" : "もっと";
+}
+$("#bMore").onclick = () => { setMore(!D.more); savePrefs(); };
 $("#prog").addEventListener("click", (e) => {
   const s = D.st; const dur = (s && s.dur) || 0; if (!dur) return;
   const r = $("#prog .prog-bar").getBoundingClientRect();
@@ -158,7 +231,6 @@ $("#results").addEventListener("click", async (e) => {
   b.disabled = true;
   try {
     D.queue = await post("/api/queue", { track_id: id, top });
-    send({ type: "queue-changed" });
     renderQueue();
     toast(top ? "割り込み予約しました" : "予約しました");
   } catch (err) { toast(`予約できませんでした: ${err.message}`); }
@@ -195,7 +267,6 @@ async function loadQueue() {
 async function mutate(path, body) {
   try {
     D.queue = await post(path, body);
-    send({ type: "queue-changed" });
   } catch (err) { toast(`操作できませんでした: ${err.message}`); await loadQueue(); return; }
   renderQueue();
 }
@@ -266,11 +337,23 @@ document.addEventListener("keydown", (e) => {
 });
 
 /* ======================= start ======================= */
+if (matchMedia("(pointer:coarse)").matches) q.placeholder = "曲名・アーティストで検索";   // no "/" key on phones
 syncChips();
+setMore(D.more);
 $("#qClear").hidden = !q.value;
 setVol(0.8);
 loadTracks();
 loadQueue();
-hello();
-setInterval(hello, 3000);
-setInterval(loadQueue, 5000);  // fallback when a message was missed
+connectHub();
+setInterval(checkConnected, 1000);
+setInterval(() => { if (!document.hidden && !unpairedShown) loadQueue(); }, 10000);  // fallback when an event was missed
+// phones suspend pages in the background: catch up (and reopen the stream if it died) when we come back
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || unpairedShown) return;
+  loadQueue();
+  if (!HUB.es || HUB.es.readyState === 2) connectHub(); else cmd("hello");
+});
+// PWA: lets phones "add to home screen" as an app (service workers need https or localhost)
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("sw.js", { scope: "/denmoku" }).catch(() => {});
+}

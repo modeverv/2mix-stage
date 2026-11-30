@@ -1,7 +1,8 @@
 "use strict";
 const $ = (s) => document.querySelector(s);
 const api = (p, opt) => fetch(p, opt).then((r) => r.json());
-const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const CLIENT = Math.random().toString(36).slice(2, 10);   // the hub tags queue-changed with it, so we skip our own echo
+const post = (p, body) => api(p, { method: "POST", headers: { "Content-Type": "application/json", "X-K2-Client": CLIENT }, body: JSON.stringify(body || {}) });
 
 const VIEW_TITLES = { all: "すべて", famous: "有名曲", fresh: "新着", favorites: "お気に入り", recent: "最近再生", niconico: "ニコニコ", piapro: "ピアプロ" };
 const KARAOKE_RE = /off\s*_?vocal|オフボ|カラオケ|ニコカラ|2\s*mix|inst|インスト|karaoke|伴奏|instrumental/i;
@@ -130,10 +131,10 @@ async function next(auto = false) {
   try {
     const r = await post("/api/queue/next").catch(() => null);
     const ok = r && !r.error && Array.isArray(r.items);
-    if (ok) { applyQueue(r); bcSend({ type: "queue-changed" }); }
+    if (ok) applyQueue(r);
     if (ok && r.now && r.now.track) return playTrack(r.now.track, r.now.rid);
     if (isSing()) {   // karaoke box: nothing reserved → idle screen
-      if (ok) post("/api/queue/stop").then((q) => { applyQueue(q); bcSend({ type: "queue-changed" }); }).catch(() => {});
+      if (ok) post("/api/queue/stop").then(applyQueue).catch(() => {});
       return stopPlayback();
     }
     if (auto && S.repeat === "one" && S.queue[S.qi]) return playAt(S.qi);
@@ -723,7 +724,7 @@ async function reserveTrack(t, top = false) {
   if (!t) return;
   const r = await post("/api/queue", { track_id: t.id, top: !!top }).catch(() => null);
   if (!r || r.error || !Array.isArray(r.items)) return toast("予約できませんでした（サーバが予約に未対応です）");
-  applyQueue(r); bcSend({ type: "queue-changed" });
+  applyQueue(r);   // the server tells everyone else (queue-changed)
   toast(`${top ? "割り込み予約" : "予約"}しました（${RQ.items.length}曲待ち）`);
   maybeAutoStart();
 }
@@ -749,21 +750,25 @@ function stopPlayback() {
   renderSing(); sendState();
 }
 
-/* ======================= remote control: BroadcastChannel("2mix-stage") ======================= */
-let BC = null;
-try { BC = new BroadcastChannel("2mix-stage"); } catch {}
-function bcSend(m) { try { BC && BC.postMessage(m); } catch {} }
+/* ======================= remote control: hub (docs/mobile-remote.md) ======================= */
+// The server is the hub: デンモク windows / phones / tablets POST commands, we get them over SSE,
+// and we POST our state so every デンモク can show it.
+const HUBP = { last: 0, t: null, es: null, retry: null, opened: false };
 function sendState() {
-  if (!BC || !document.body) return;
+  if (!document.body) return;
+  const wait = 250 - (Date.now() - HUBP.last);   // at most 4 per second
+  if (wait > 0) { if (!HUBP.t) HUBP.t = setTimeout(() => { HUBP.t = null; sendState(); }, wait); return; }
+  HUBP.last = Date.now();
   const c = S.cur ? { ...S.cur } : null; if (c) delete c._res;
   const line = K.lines.length && K.idx >= 0 && K.lines[K.idx] ? K.lines[K.idx].text || "" : "";
-  bcSend({ type: "state", cur: c, rid: S.rid ?? null, playing: !!S.playing, pos: curTime(), dur: S.dur || 0,
-    key: S.key || 0, vol: S.vol, line, mode: isSing() ? "sing" : "normal" });
+  const st = { type: "state", cur: c, rid: S.rid ?? null, playing: !!S.playing, pos: curTime(), dur: S.dur || 0,
+    key: S.key || 0, vol: S.vol, line, mode: isSing() ? "sing" : "normal" };
+  fetch("/api/remote/state", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(st) }).catch(() => {});
 }
-function onStageMessage(e) {
-  const m = e.data || {};
-  if (m.type === "hello") return sendState();
-  if (m.type === "queue-changed") return refreshQueue().then(maybeAutoStart);
+function onStageMessage(m) {
+  if (!m) return;
+  if (m.type === "hello" || (m.type === "cmd" && m.cmd === "hello")) return sendState();
+  if (m.type === "queue-changed") { if (m.src === CLIENT) return; return refreshQueue().then(maybeAutoStart); }
   if (m.type !== "cmd") return;
   const v = Number(m.value);
   switch (m.cmd) {
@@ -771,14 +776,27 @@ function onStageMessage(e) {
     case "skip": return next(false);
     case "restart": return seekTo(0);
     case "seek": if (isFinite(v)) seekTo(Math.max(0, v)); return;
-    case "key": if (isFinite(v)) setKey(v); return;
+    case "key": if (isFinite(v)) setKey(Math.max(-12, Math.min(12, Math.round(v)))); return;
     case "vol": if (isFinite(v)) setVol(Math.max(0, Math.min(1, v))); return;
-    case "lyrics-offset": if (isFinite(v) && v) shiftOffset(v); return;
+    case "lyrics-offset": if (isFinite(v) && v) shiftOffset(Math.max(-5, Math.min(5, v))); return;
     case "play-now": if (m.track_id) playNow(String(m.track_id)); return;
   }
 }
-if (BC) BC.onmessage = onStageMessage;
-setInterval(() => { if (S.playing) sendState(); }, 1000);
+function connectHub() {
+  clearTimeout(HUBP.retry);
+  if (!("EventSource" in window)) return;
+  const es = HUBP.es = new EventSource("/api/remote/events?role=player");
+  es.onopen = () => {
+    sendState();
+    if (HUBP.opened) refreshQueue().then(maybeAutoStart);   // reconnected: catch up on anything missed
+    HUBP.opened = true;
+  };
+  es.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onStageMessage(m); };
+  es.onerror = () => { if (es.readyState === 2) { es.close(); HUBP.retry = setTimeout(connectHub, 3000); } };
+}
+connectHub();
+// heartbeat: every second while playing, every 2 s otherwise (デンモク shows "connected" while states are fresh)
+setInterval(() => { if (S.playing || Date.now() - HUBP.last >= 2000) sendState(); }, 1000);
 
 /* ======================= sing mode (歌うモード) ======================= */
 // CSS-only re-layout (body.sing) — the niconico iframe is never moved, so the video keeps playing.
@@ -823,6 +841,77 @@ $("#sKeyVal").ondblclick = () => setKey(0);
 function openDenmoku() { window.open("/denmoku.html", "denmoku", "width=520,height=900"); }
 $("#denBtn").onclick = openDenmoku;
 $("#sDen").onclick = openDenmoku;
+
+/* ======================= phone / tablet pairing (docs/mobile-remote.md §2) ======================= */
+// Electron menu 表示 › スマホ・タブレットでデンモク… calls openRemotePairing().
+const PAIR = { info: null, busy: false };
+async function openRemotePairing() {
+  $("#pairing").hidden = false;
+  await loadRemoteInfo();
+}
+function closeRemotePairing() { $("#pairing").hidden = true; }
+async function loadRemoteInfo() {
+  const r = await api("/api/remote/info").catch(() => null);
+  renderRemoteInfo(r);
+}
+async function saveRemote(body) {
+  if (PAIR.busy) return; PAIR.busy = true;
+  $("#pairing").classList.add("busy");
+  try { renderRemoteInfo(await post("/api/remote/settings", body)); }
+  catch { renderRemoteInfo(null); }
+  finally { PAIR.busy = false; $("#pairing").classList.remove("busy"); }
+}
+function renderRemoteInfo(r) {
+  PAIR.info = r;
+  const err = $("#pairErr");
+  if (!r || !("enabled" in r)) {
+    err.hidden = false; err.textContent = (r && r.error) || "サーバーに接続できませんでした";
+    return;
+  }
+  const on = !!r.enabled, urls = r.urls || [];
+  $("#pairOn").checked = on;
+  $("#pairing").classList.toggle("on", on && !!urls.length);
+  if (document.activeElement !== $("#pairPort")) $("#pairPort").value = r.port || 8766;
+  err.hidden = !r.error; err.textContent = r.error || "";
+  const qr = $("#pairQr");
+  if (on && urls.length && typeof qrcode === "function") {
+    const q = qrcode(0, "M"); q.addData(urls[0]); q.make();
+    qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 3, scalable: true, alt: "デンモクを開く QR コード" });
+  } else {
+    qr.innerHTML = `<span>${on ? (r.error ? "接続を開始できませんでした" : "このパソコンの LAN アドレスが見つかりません。Wi-Fi に接続してください") : "LAN 接続はオフです<br><small>上のスイッチを入れると QR コードが出ます</small>"}</span>`;
+  }
+  $("#pairUrls").innerHTML = on && urls.length
+    ? `<div class="pair-urls-h">ブラウザで直接開く場合のアドレス（クリックでコピー）</div>` +
+      urls.map((u, i) => `<button class="pair-url${i ? "" : " first"}" data-url="${esc(u)}" title="クリックでコピー">${esc(u)}</button>`).join("")
+    : "";
+  $("#pairRegen").disabled = !on;
+}
+$("#pairBtn").onclick = openRemotePairing;
+$("#sPair").onclick = openRemotePairing;
+$("#pairClose").onclick = closeRemotePairing;
+$("#pairing").addEventListener("click", (e) => {
+  if (e.target === $("#pairing")) return closeRemotePairing();
+  const b = e.target.closest(".pair-url"); if (!b) return;
+  const done = () => toast("アドレスをコピーしました");
+  if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.url).then(done, () => toast(b.dataset.url));
+});
+$("#pairOn").addEventListener("change", (e) => saveRemote({ enabled: e.target.checked }));
+$("#pairRegen").onclick = () => {
+  if (confirm("接続コードを作り直しますか？\n今つながっているスマホ・タブレットは、新しい QR コードを読み取り直す必要があります。")) {
+    saveRemote({ regenerate: true }).then(() => toast("新しいコードを作りました"));
+  }
+};
+$("#pairPort").addEventListener("change", (e) => {
+  const p = Number(e.target.value);
+  if (!(p >= 1024 && p <= 65535)) { toast("ポート番号は 1024〜65535"); e.target.value = (PAIR.info && PAIR.info.port) || 8766; return; }
+  saveRemote({ port: p });
+});
+$("#pairPort").addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") e.target.blur(); });
+document.addEventListener("keydown", (e) => {   // capture: Esc closes the dialog before other shortcuts see it
+  if (e.key === "Escape" && !$("#pairing").hidden) { e.stopImmediatePropagation(); e.preventDefault(); closeRemotePairing(); }
+}, true);
+// the LAN address can change (Wi-Fi switch) while the dialog stays open
+setInterval(() => { if (!$("#pairing").hidden && !PAIR.busy && document.activeElement !== $("#pairPort")) loadRemoteInfo(); }, 10000);
 
 /* ======================= resizable panes ======================= */
 const PANE = { side: [180, 420, 240], stage: [300, 900, 380] };   // min, max, default (px)

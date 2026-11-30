@@ -1,0 +1,26 @@
+{
+  "name": "2mix-stage-denmoku",
+  "version": "1.0.0",
+  "private": true,
+  "description": "2MIX STAGE デンモク — native iPhone / iPad / Android shell (Capacitor) for the desktop karaoke app",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').copyFileSync(require.resolve('@capacitor/core/dist/capacitor.js'),'www/vendor/capacitor.js')\"",
+    "sync": "cap sync",
+    "ios": "cap open ios",
+    "android": "cap open android",
+    "assets": "capacitor-assets generate --ios --android --iconBackgroundColor '#0b0a12' --iconBackgroundColorDark '#0b0a12' --splashBackgroundColor '#0b0a12' --splashBackgroundColorDark '#0b0a12'"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/barcode-scanner": "3.1.3",
+    "@capacitor/core": "8.6.2",
+    "@capacitor/ios": "8.6.2",
+    "@capacitor/preferences": "8.0.1",
+    "@capacitor/splash-screen": "8.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "4.0.0",
+    "@capacitor/cli": "8.6.2"
+  }
+}

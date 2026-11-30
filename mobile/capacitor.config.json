@@ -1,0 +1,36 @@
+{
+  "appId": "io.github.modeverv.twomixstage.denmoku",
+  "appName": "2MIX STAGE デンモク",
+  "webDir": "www",
+  "backgroundColor": "#0b0a12",
+  "server": {
+    "allowNavigation": [
+      "*"
+    ],
+    "cleartext": true
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0a12",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "android": {
+    "backgroundColor": "#0b0a12",
+    "allowMixedContent": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 600,
+      "launchAutoHide": true,
+      "backgroundColor": "#0b0a12",
+      "showSpinner": false
+    },
+    "CapacitorHttp": {
+      "enabled": false
+    },
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK"
+    }
+  }
+}

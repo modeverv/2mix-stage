@@ -1,5 +1,11 @@
 # デンモク＋歌う画面 — window protocol
 
+> **Superseded (transport):** the BroadcastChannel messaging described below was replaced by the server hub in
+> [mobile-remote.md](mobile-remote.md) (`POST /api/remote/cmd`, `POST /api/remote/state`, SSE `/api/remote/events`),
+> so phones and tablets can be デンモク too. The window layout, the queue API, the message shapes (`cmd`, `state`,
+> `queue-changed`) and the player rules below still apply. Clients no longer send `queue-changed`: the server pushes it
+> after every `POST /api/queue…`.
+
 2MIX STAGE can run as one 3-pane window (通常モード) or as two windows:
 
 - **歌う画面 (sing window)** — `/?mode=sing`. The player (static/app.js) in a video + lyrics only layout.
@@ -10,8 +16,8 @@
 The 3-pane window and the sing window are the same page (index.html + app.js). Sing mode is a
 layout class on `<body class="sing">`; it can also be toggled inside the 3-pane window (歌うモード).
 
-Both windows are served from the same origin (`http://localhost:PORT`), so they talk via
-**BroadcastChannel("2mix-stage")**. This works in Electron (same session) and between browser tabs.
+Both windows talk through the server hub (see mobile-remote.md). *Before that* they used
+**BroadcastChannel("2mix-stage")**, which only worked inside one browser.
 The reservation list lives on the **server** (SQLite) so it survives reloads.
 
 ## Server: reservation queue (app.py + db.py)
@@ -33,7 +39,7 @@ A queue item in JSON is `{"rid": 12, "track": <same object as one row of GET /ap
 
 Every mutating call returns the full queue. On startup the server marks a stale `playing` row `done`.
 
-## BroadcastChannel("2mix-stage") messages
+## Messages (formerly BroadcastChannel("2mix-stage"); now carried by the hub)
 
 All messages are plain objects with a `type`.
 

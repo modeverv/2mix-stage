@@ -260,6 +260,13 @@ ipcMain.on("open-denmoku", () => openDenmoku());
 
 // page functions always run in the main (player / 歌う画面) window
 function js(code) { if (win) win.webContents.executeJavaScript(code).catch(() => {}); }
+// QR code + LAN switch for phones / tablets (docs/mobile-remote.md) — a dialog in the main window
+function openRemotePairing() {
+  if (!win || !serverURL) return;
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  js("typeof openRemotePairing === 'function' && openRemotePairing()");
+}
 const denmokuFocused = () => denmoku && !denmoku.isDestroyed() && BrowserWindow.getFocusedWindow() === denmoku;
 
 function buildMenu() {
@@ -308,6 +315,7 @@ function buildMenu() {
         { label: "カラオケモード（デンモク＋歌う画面）", type: "radio", checked: mode === "karaoke", accelerator: "CmdOrCtrl+K", click: () => setMode("karaoke") },
         { label: "通常モード", type: "radio", checked: mode === "normal", accelerator: "CmdOrCtrl+Shift+K", click: () => setMode("normal") },
         { label: "デンモクを開く", accelerator: "CmdOrCtrl+Shift+D", click: () => openDenmoku() },
+        { label: "スマホ・タブレットでデンモク…", click: openRemotePairing },
         { type: "separator" },
         { label: "再読み込み", accelerator: "CmdOrCtrl+Shift+R", click: () => {
           if (!serverURL) return;
