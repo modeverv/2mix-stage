@@ -11,8 +11,15 @@ const path = require("path");
 app.setName("2MIX STAGE");
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
-const SERVER_DIR = app.isPackaged
-  ? path.join(process.resourcesPath, "app", "server")
+// Where the Python server lives:
+//  - release builds (electron-builder): a frozen executable in resources/server (no Python needed)
+//  - macos/build.sh builds: the .py sources in resources/app/server, run with the user's python3
+//  - development (npx electron .): the repository root
+const FROZEN_DIR = path.join(process.resourcesPath, "server");
+const FROZEN_EXE = path.join(FROZEN_DIR, process.platform === "win32" ? "2mix-server.exe" : "2mix-server");
+const FROZEN = app.isPackaged && fs.existsSync(FROZEN_EXE);
+const SERVER_DIR = FROZEN ? FROZEN_DIR
+  : app.isPackaged ? path.join(process.resourcesPath, "app", "server")
   : path.resolve(__dirname, "..", "..");
 const STATE_FILE = path.join(os.homedir(), ".karaoke2mix", "window.json");
 
@@ -24,11 +31,17 @@ let serverURL = null;
 let output = "";
 
 function startServer() {
-  // Login shell so Homebrew / mise / pyenv python3 on the user's PATH is found.
-  server = spawn("/bin/zsh", ["-lc", "exec python3 -u app.py --port 0 --no-open --exit-with-parent"], {
-    cwd: SERVER_DIR,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const args = ["--port", "0", "--no-open", "--exit-with-parent"];
+  let cmd, argv;
+  if (FROZEN) { cmd = FROZEN_EXE; argv = args; }
+  else if (process.platform === "win32") { cmd = "python"; argv = ["-u", "app.py", ...args]; }
+  else {
+    // login shell so Homebrew / mise / pyenv python3 on the user's PATH is found
+    cmd = process.platform === "darwin" ? "/bin/zsh" : (process.env.SHELL || "/bin/sh");
+    argv = ["-lc", `exec python3 -u app.py ${args.join(" ")}`];
+  }
+  // stdin stays open as a lifeline: the server exits when it closes (i.e. when this app goes away)
+  server = spawn(cmd, argv, { cwd: SERVER_DIR, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   const onData = (buf) => {
     output = (output + buf.toString()).slice(-20000);
     const m = !serverURL && output.match(/READY (http:\/\/\S+)/);
@@ -43,7 +56,8 @@ function startServer() {
   server.on("exit", (code) => {
     if (!serverURL) {
       dialog.showErrorBox("2MIX STAGE を起動できませんでした",
-        `サーバーが起動できませんでした (exit ${code})\n${output.slice(-800)}\n\npython3 (3.9 以上) がインストールされているか確認してください。`);
+        `サーバーが起動できませんでした (exit ${code})\n${output.slice(-800)}` +
+          (FROZEN ? "" : "\n\npython3 (3.9 以上) がインストールされているか確認してください。"));
       app.quit();
     }
   });

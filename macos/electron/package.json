@@ -1,11 +1,49 @@
 {
   "name": "2mix-stage",
   "productName": "2MIX STAGE",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Karaoke 2mix / off-vocal collector & player",
+  "author": "modeverv",
+  "homepage": "https://github.com/modeverv/2mix-stage",
   "main": "main.js",
   "private": true,
+  "scripts": {
+    "dist": "electron-builder --publish never"
+  },
   "devDependencies": {
-    "electron": "45.5.0"
+    "electron": "45.5.0",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "local.karaoke2mix.stage",
+    "productName": "2MIX STAGE",
+    "copyright": "2MIX STAGE — karaoke 2mix collector & player",
+    "directories": { "output": "../../dist/release", "buildResources": "../../packaging" },
+    "files": ["main.js", "preload.js", "package.json"],
+    "extraResources": [{ "from": "../../build/server", "to": "server" }],
+    "artifactName": "2MIX-STAGE-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "category": "public.app-category.music",
+      "icon": "icon.png",
+      "identity": null,
+      "target": ["dmg", "zip"]
+    },
+    "dmg": { "title": "2MIX STAGE ${version}" },
+    "win": {
+      "icon": "icon.png",
+      "target": ["nsis", "zip"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "2MIX STAGE"
+    },
+    "linux": {
+      "icon": "icon.png",
+      "category": "AudioVideo",
+      "target": ["AppImage", "tar.gz"],
+      "executableName": "2mix-stage"
+    }
   }
 }

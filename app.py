@@ -23,7 +23,8 @@ import fame
 import lyrics
 from collector import SSL_CTX, UA, Collector, find_originals, search_remote
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# frozen (PyInstaller) builds keep static/ next to the server executable
+HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 STATIC = os.path.join(HERE, "static")
 COLLECTOR = Collector()
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -247,6 +248,11 @@ def open_window(url: str) -> None:
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles/pipes default to a legacy code page
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser(description="Karaoke 2mix Player")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-open", action="store_true")
@@ -254,11 +260,15 @@ def main():
     ap.add_argument("--exit-with-parent", action="store_true", help="quit when the launching app exits")
     a = ap.parse_args()
     if a.exit_with_parent:
-        import threading, time
-        parent = os.getppid()
+        import threading
+        # The launching app keeps our stdin open; EOF means it is gone (works on Windows too,
+        # where orphaned processes are not re-parented).
         def watch():
-            while os.getppid() == parent:
-                time.sleep(1)
+            try:
+                while sys.stdin.buffer.read(1024):
+                    pass
+            except Exception:
+                pass
             os._exit(0)
         threading.Thread(target=watch, daemon=True).start()
     db.conn()

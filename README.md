@@ -9,7 +9,9 @@
 ニコニコ動画とピアプロからカラオケ音源を毎日集め、<br>
 歌詞を流し、キーを変え、デンモクで予約して歌えます。
 
-![macOS](https://img.shields.io/badge/macOS-app-111?logo=apple&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-arm64%20%7C%20x64-111?logo=apple&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-x64-FCC624?logo=linux&logoColor=black)
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.9%2B%20stdlib%20only-3776AB?logo=python&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-library-003B57?logo=sqlite&logoColor=white)
@@ -139,17 +141,42 @@ YouTube の再生数・Apple Music のチャート・ボカロの再生数から
 
 ## 🚀 はじめかた
 
-```bash
-macos/build.sh --install   # dist/2MIX STAGE.app を作って /Applications に入れる
-```
+[**Releases**](https://github.com/modeverv/2mix-stage/releases) から、お使いの OS のファイルをダウンロードして開くだけです。Python などのインストールは要りません。
+
+| OS | ファイル |
+|---|---|
+| 🍎 macOS（Apple シリコン / Intel） | `2MIX-STAGE-*-mac-arm64.dmg` / `*-mac-x64.dmg` |
+| 🪟 Windows | `2MIX-STAGE-*-win-x64.exe`（インストーラー）/ `.zip` |
+| 🐧 Linux | `2MIX-STAGE-*-linux-x86_64.AppImage` / `.tar.gz` |
 
 アプリを開くと、すぐに新着の収集が始まります。曲を選べばそのまま再生、歌詞も自動で出ます。
 
-<details>
-<summary><b>必要なもの・ブラウザ版</b></summary>
+> [!NOTE]
+> 署名していないビルドなので、はじめて開くときに警告が出ます。
+> **macOS**：右クリック ›「開く」。「壊れている」と出たら `xattr -dr com.apple.quarantine "/Applications/2MIX STAGE.app"`
+> **Windows**：SmartScreen の「詳細情報」›「実行」　**Linux**：`chmod +x` してから実行
 
-- python3（3.9 以上）。サーバーは Python 標準ライブラリだけで動きます
-- ビルド時に Node.js（Electron を自動でダウンロードします）
+<details>
+<summary><b>自分でビルドする</b></summary>
+
+```bash
+# 配布用（Python を同梱した単体アプリ）: dist/release/ に .dmg / .exe / .AppImage など
+pip install pyinstaller certifi
+python packaging/build_server.py               # build/server/ にサーバーを固める
+cd macos/electron && npm ci && npx electron-builder --publish never
+
+# 手元用（macOS、python3 を使う手軽な版）
+macos/build.sh --install                       # dist/2MIX STAGE.app を作って /Applications に入れる
+```
+
+`v*` のタグを push すると、GitHub Actions（`.github/workflows/release.yml`）が macOS（arm64 / x64）・Windows・Linux 版をビルドして、下書きの Release に置きます。
+
+</details>
+
+<details>
+<summary><b>ブラウザ版（ソースから動かす）</b></summary>
+
+- ソースから動かすときは python3（3.9 以上）。サーバーは Python 標準ライブラリだけで動きます
 - ブラウザで使う場合：
 
   ```bash
