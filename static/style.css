@@ -281,10 +281,11 @@ body.sing .app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1
 body.sing .stage{display:grid!important;position:relative;border:0;background:none;backdrop-filter:none;overflow:hidden;
   padding:clamp(10px,2vh,24px) clamp(12px,2vw,32px);gap:clamp(6px,1.4vh,14px);
   /* video on the left, lyrics on the right */
-  grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto minmax(0,1fr);
+  --art-w:min(56vw,calc((100vh - 170px) * 16 / 9));
+  grid-template-columns:var(--art-w) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto minmax(0,1fr);
   grid-template-areas:". lyr" "art lyr" "cap lyr" "next lyr";column-gap:clamp(16px,3vw,48px);align-items:center}
 body.sing .stage-art{grid-area:art;align-self:end;max-width:none;aspect-ratio:16/9;
-  width:min(56vw,calc((100vh - 170px) * 16 / 9));height:auto;border-radius:18px;box-shadow:0 0 0 1px #ffffff14,0 0 60px #8b7bff33,0 30px 80px #000c}
+  width:100%;height:auto;border-radius:18px;box-shadow:0 0 0 1px #ffffff14,0 0 60px #8b7bff33,0 30px 80px #000c}
 body.sing .np{grid-area:cap;align-self:start;display:flex;align-items:baseline;justify-content:center;gap:14px;max-width:100%;min-width:0}
 body.sing .np-title{font-size:clamp(15px,1.8vw,24px);margin:0;-webkit-line-clamp:1;min-width:0}
 body.sing .np-artist{font-size:clamp(12px,1.3vw,17px);margin:0;white-space:nowrap}
@@ -336,7 +337,8 @@ body.sing:not(.ctl){cursor:none}
 .sing-ctl .sc-key{margin:0}
 .sing-ctl .sc-key button{width:34px;height:32px;font-size:16px}
 body.sing-locked #sExit{display:none}
-body.sing .sing-next{grid-area:next;align-self:start;justify-self:center;max-width:min(56vw,100%)}
+body.sing .sing-next{grid-area:next;align-self:start;justify-self:center;max-width:100%;min-width:0}
+body.sing .np{min-width:0;max-width:100%}
 /* tall / narrow windows: stack video above lyrics */
 @media (max-aspect-ratio:11/10){
   body.sing .stage{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-areas:"art" "cap" "lyr" "next";justify-items:center}

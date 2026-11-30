@@ -41,7 +41,7 @@ input,select{font:inherit;color:inherit}
 .conn.off i{background:var(--red);box-shadow:0 0 8px var(--red)}
 .conn b{font-weight:500}
 .np-line{margin-top:8px;padding:6px 10px;border-radius:8px;background:#ffffff08;font-size:13px;color:#d9d3f3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
-.np-line.empty{color:var(--mute)}
+.np-line.quiet{color:var(--mute)}
 .prog{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"pos bar dur";align-items:center;gap:10px;margin-top:8px;cursor:pointer;font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
 .prog-bar{grid-area:bar;height:6px;border-radius:6px;background:#2c2744;overflow:hidden}
 .prog-bar i{display:block;height:100%;width:0;background:var(--grad);border-radius:6px;transition:width .25s linear}

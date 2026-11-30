@@ -76,7 +76,7 @@ function renderState() {
   $("#progFill").style.width = dur ? `${Math.min(100, (pos / dur) * 100).toFixed(2)}%` : "0";
   $("#tPos").textContent = fmt(pos); $("#tDur").textContent = fmt(dur);
   const line = s && s.line;
-  $("#npLine").textContent = line || "♪"; $("#npLine").classList.toggle("empty", !line);
+  $("#npLine").textContent = line || "♪"; $("#npLine").classList.toggle("quiet", !line);
   $("#toggleIcon").textContent = s && s.playing ? "❚❚" : "▶";
   $("#bToggle small").textContent = s && s.playing ? "一時停止" : "再生";
   const key = (s && Number(s.key)) || 0;
