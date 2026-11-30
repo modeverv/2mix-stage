@@ -23,6 +23,24 @@
 
 <sub>左：歌う画面（動画と歌詞だけ）　右：デンモク（検索・予約・リモコン）</sub>
 
+<br><br>
+
+[![ダウンロード](https://img.shields.io/github/v/release/modeverv/2mix-stage?label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&style=for-the-badge&color=ff4fa3)](https://github.com/modeverv/2mix-stage/releases/latest)
+
+</div>
+
+<br>
+
+## 🎬 紹介動画
+
+<div align="center">
+
+<a href="https://www.youtube.com/watch?v=iApXl-p5qnU">
+  <img src="https://img.youtube.com/vi/iApXl-p5qnU/maxresdefault.jpg" alt="2MIX STAGE 紹介動画（YouTube）" width="85%">
+</a>
+
+<sub>▶ クリックすると YouTube で再生します（約 1 分 16 秒）</sub>
+
 </div>
 
 <br>
