@@ -66,6 +66,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/tracks":
             return self._json(db.query(qs.get("view", "all"), qs.get("q", ""), qs.get("sort", "new")))
+        if p == "/api/queue":
+            return self._json(db.queue_get())
         if p == "/api/stats":
             last = db.last_finished_run()
             return self._json({**db.stats(), "last_run": dict(last) if last else None})
@@ -135,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"error": str(e)}, 502)
             return self._json(lyrics.public(db.lyrics_get(t["id"]), dict(t)))
+        if p == "/api/queue" or p.startswith("/api/queue/"):
+            return self._queue_post(p)
         if p == "/api/collect":
             return self._json({"started": COLLECTOR.start(), **COLLECTOR.status()})
         if p.startswith("/api/tracks/"):
@@ -158,6 +162,35 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "not found"}, 404)
 
     # ----------------------------------------------------------- handlers
+    def _queue_post(self, p: str):
+        """Reservation queue (デンモク). Every call returns the full queue."""
+        try:
+            b = self._body()
+        except ValueError:
+            return self._json({"error": "bad json"}, 400)
+        parts = p.split("/")  # ['', 'api', 'queue', ...]
+        try:
+            if len(parts) == 3:
+                tid = str(b.get("track_id") or "")
+                if not tid:
+                    return self._json({"error": "track_id required"}, 400)
+                return self._json(db.queue_add(tid, bool(b.get("top"))))
+            if len(parts) == 4 and parts[3] in ("clear", "next", "stop"):
+                return self._json({"clear": db.queue_clear, "next": db.queue_next,
+                                   "stop": db.queue_stop}[parts[3]]())
+            if len(parts) == 5 and parts[3].isdigit() and parts[4] in ("remove", "move"):
+                rid = int(parts[3])
+                if parts[4] == "remove":
+                    return self._json(db.queue_remove(rid))
+                try:
+                    to = int(b.get("to"))
+                except (TypeError, ValueError):
+                    return self._json({"error": "to (index) required"}, 400)
+                return self._json(db.queue_move(rid, to))
+        except KeyError as e:
+            return self._json({"error": f"not in queue / unknown track: {e.args[0]}"}, 404)
+        return self._json({"error": "not found"}, 404)
+
     def _static(self, path: str):
         if path in ("", "/"):
             path = "/index.html"
@@ -230,6 +263,7 @@ def main():
         threading.Thread(target=watch, daemon=True).start()
     db.conn()
     fame.ensure_schema()
+    db.queue_reset_stale()  # nothing is playing right after start
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)  # --port 0 picks a free port
     url = f"http://localhost:{srv.server_port}/"  # not 127.0.0.1: niconico embeds refuse bare IPs
     print(f"READY {url}", flush=True)  # the macOS wrapper app waits for this line

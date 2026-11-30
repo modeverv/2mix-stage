@@ -62,6 +62,7 @@ function renderList() {
       <span class="badge ${t.source}">${t.source === "niconico" ? "niconico" : "piapro"}</span>
       <span class="d">${date(t.published_at)}</span>
       <span class="len">${t.duration ? fmt(t.duration) : "—"}</span>
+      <button class="rsv" title="予約 (Q) ・ Shift+クリックで割り込み">予約</button>
       <button class="heart ${t.favorite ? "on" : ""}" title="お気に入り">${t.favorite ? "♥" : "♡"}</button>`;
     frag.appendChild(row);
   });
@@ -72,8 +73,12 @@ $("#list").addEventListener("click", (e) => {
   const row = e.target.closest(".row"); if (!row) return;
   const idx = S.tracks.findIndex((t) => t.id === row.dataset.id);
   if (e.target.closest(".heart")) return toggleFav(S.tracks[idx]);
+  if (e.target.closest(".rsv")) return reserveTrack(S.tracks[idx], e.shiftKey);
   playFromList(idx);
 });
+let hoverId = null;   // row under the mouse (target of the Q key)
+$("#list").addEventListener("mouseover", (e) => { const r = e.target.closest(".row"); hoverId = r ? r.dataset.id : null; });
+$("#list").addEventListener("mouseleave", () => { hoverId = null; });
 
 async function toggleFav(t) {
   if (!t) return;
@@ -119,13 +124,40 @@ function playFromList(idx) {
 }
 function renderQueue() {}   // queue is internal only (no UP NEXT UI)
 
-function next(auto = false) {
-  if (!S.queue.length) return;
-  if (auto && S.repeat === "one") return playAt(S.qi);
+// Reservations win: song end / skip / N first asks the server for the next reservation.
+async function next(auto = false) {
+  if (next.busy) return; next.busy = true;
+  try {
+    const r = await post("/api/queue/next").catch(() => null);
+    const ok = r && !r.error && Array.isArray(r.items);
+    if (ok) { applyQueue(r); bcSend({ type: "queue-changed" }); }
+    if (ok && r.now && r.now.track) return playTrack(r.now.track, r.now.rid);
+    if (isSing()) {   // karaoke box: nothing reserved → idle screen
+      if (ok) post("/api/queue/stop").then((q) => { applyQueue(q); bcSend({ type: "queue-changed" }); }).catch(() => {});
+      return stopPlayback();
+    }
+    if (auto && S.repeat === "one" && S.queue[S.qi]) return playAt(S.qi);
+    listNext(auto);
+  } finally { next.busy = false; }
+}
+// the old list-queue behaviour (normal mode, no reservation)
+function listNext(auto) {
+  if (S.queue[S.qi] && S.queue[S.qi]._res) { S.queue.splice(S.qi, 1); S.qi--; }   // reservations don't stay in the list queue
+  if (!S.queue.length) return markEnded();
   let i = S.qi + 1;
-  if (i >= S.queue.length) { if (S.repeat === "all" || !auto) i = 0; else { setPlaying(false); return; } }
+  if (i >= S.queue.length) { if (S.repeat === "all" || !auto) i = 0; else return markEnded(); }
   playAt(i);
 }
+// play one track (reservation / play-now) right after the current list position, keeping the list queue
+function playTrack(t, rid = null) {
+  if (!t) return;
+  const q = S.queue.slice();
+  if (q[S.qi] && q[S.qi]._res) { q.splice(S.qi, 1); S.qi--; }
+  const at = Math.max(0, S.qi + 1);
+  q.splice(at, 0, { ...t, _res: true });
+  S.queue = q; playAt(at, rid);
+}
+function markEnded() { S.ended = true; setPlaying(false); renderSing(); }
 function prev() {
   if (S.pos > 3) return seekTo(0);
   if (!S.queue.length) return;
@@ -210,8 +242,10 @@ async function setPitchEngine(engine) {
 /* ---------- key (pitch) ---------- */
 const nativeApp = window.native && window.native.isApp;
 function renderKey() {
-  $("#keyVal").textContent = `KEY ${S.key > 0 ? "+" : S.key < 0 ? "−" : "±"}${Math.abs(S.key)}`;
-  $(".key").classList.toggle("on", S.key !== 0);
+  const txt = `KEY ${S.key > 0 ? "+" : S.key < 0 ? "−" : "±"}${Math.abs(S.key)}`;
+  $("#keyVal").textContent = $("#sKeyVal").textContent = $("#npKey").textContent = txt;
+  document.querySelectorAll(".key, #npKey").forEach((el) => el.classList.toggle("on", S.key !== 0));
+  sendState();
 }
 function applyKey() {
   const t = S.cur; if (!t) return;
@@ -271,17 +305,19 @@ window.addEventListener("message", (e) => {
   }
 });
 
-function playAt(i) {
-  if (i < 0 || i >= S.queue.length) return;
-  S.qi = i; S.cur = S.queue[i]; setPos(0); S.dur = S.cur.duration || 0;
-  S.key = S.cur.key_shift || 0; S.audioLatency = 0; renderKey();
-  const t = S.cur;
-  // tear down previous
+function teardown() {
   audio.pause(); audio.removeAttribute("src"); audio.load();
-  const wrap = $("#nicoWrap");
   if (nicoFrame) { nicoFrame.remove(); nicoFrame = null; }
   nicoHint(false);
-  wrap.hidden = true;
+  $("#nicoWrap").hidden = true;
+}
+function playAt(i, rid = null) {
+  if (i < 0 || i >= S.queue.length) return;
+  S.qi = i; S.cur = S.queue[i]; S.rid = rid; S.ended = false; setPos(0); S.dur = S.cur.duration || 0;
+  S.key = S.cur.key_shift || 0; S.audioLatency = 0; renderKey();
+  const t = S.cur;
+  teardown();
+  const wrap = $("#nicoWrap");
 
   if (t.source === "piapro") {
     ensureAudioGraph(); actx.resume(); routePiapro();
@@ -297,7 +333,7 @@ function playAt(i) {
   }
   post(`/api/tracks/${encodeURIComponent(t.id)}/played`);
   t.play_count = (t.play_count || 0) + 1;
-  renderNow(); renderQueue(); markPlayingRow(); updateTime();
+  renderNow(); renderQueue(); markPlayingRow(); updateTime(); renderSing(); sendState();
   loadLyrics(t);
   if (!$("#orig").hidden) toggleOriginals(true);
   if ("mediaSession" in navigator) {
@@ -306,7 +342,12 @@ function playAt(i) {
 }
 
 function togglePlay() {
-  if (!S.cur) { if (S.tracks.length) playFromList(0); return; }
+  if (!S.cur) {
+    if (RQ.items.length) return next(false);
+    if (isSing()) return toast("デンモクから曲を予約してください");
+    if (S.tracks.length) playFromList(0);
+    return;
+  }
   if (S.cur.source === "piapro") { if (audio.paused) { actx && actx.resume(); audio.play(); } else audio.pause(); }
   else nicoSend(S.playing ? "pause" : "play");
 }
@@ -314,11 +355,11 @@ function seekTo(sec) {
   if (!S.cur) return;
   if (S.cur.source === "piapro") audio.currentTime = sec;
   else nicoSend("seek", { time: sec * 1000 });
-  setPos(sec); updateTime();
+  setPos(sec); updateTime(); sendState();
 }
 function setVol(v) {
   S.vol = v; audio.volume = v; nicoSend("volumeChange", { volume: v });
-  const el = $("#vol"); el.value = Math.round(v * 100); setRange(el, v); savePrefs();
+  const el = $("#vol"); el.value = Math.round(v * 100); setRange(el, v); savePrefs(); sendState();
 }
 
 audio.addEventListener("play", () => setPlaying(true));
@@ -338,8 +379,9 @@ audio.addEventListener("error", () => { if (audio.getAttribute("src")) { toast("
 /* ======================= now playing UI ======================= */
 function setPlaying(p) {
   S.playing = p;
-  $("#playBtn").textContent = p ? "❚❚" : "▶";
+  $("#playBtn").textContent = $("#sPlay").textContent = p ? "❚❚" : "▶";
   $("#stageArt").classList.toggle("spinning", p && S.cur && S.cur.source === "piapro");
+  sendState();
 }
 function renderNow() {
   const t = S.cur; if (!t) return;
@@ -395,7 +437,8 @@ $("#shuffleBtn").onclick = () => { S.shuffle = !S.shuffle; syncModeButtons(); sa
 $("#repeatBtn").onclick = () => { S.repeat = { off: "all", all: "one", one: "off" }[S.repeat]; syncModeButtons(); savePrefs(); toast({ off: "リピート OFF", all: "全曲リピート", one: "1曲リピート" }[S.repeat]); };
 
 document.addEventListener("keydown", (e) => {
-  if (e.target.matches("input:not([type=range]), select")) return;
+  if (e.target.matches("input:not([type=range]), select, textarea")) return;
+  if (e.metaKey || e.ctrlKey) return;   // leave ⌘/Ctrl shortcuts (menu, zoom, quit) alone
   const k = e.key.toLowerCase();
   if (k === " ") { e.preventDefault(); togglePlay(); }
   else if (k === "n") next(false);
@@ -406,13 +449,16 @@ document.addEventListener("keydown", (e) => {
   else if (k === "arrowright") seekTo(Math.min(S.dur, S.pos + 5));
   else if (k === "arrowleft") seekTo(Math.max(0, S.pos - 5));
   else if (k === "/") { e.preventDefault(); $("#q").focus(); }
-  else if (k === "l") toggleKaraoke();
+  else if (k === "l" && !isSing()) toggleKaraoke();
   else if (k === "-" || k === "_") setKey(S.key - 1);
   else if (k === "=" || k === "+" || k === ";") setKey(S.key + 1);
   else if (k === "0") setKey(0);
   else if (k === "o" && !e.metaKey) toggleOriginals();
   else if (k === "[") shiftOffset(0.5);
   else if (k === "]") shiftOffset(-0.5);
+  else if (k === "k") { if (SING.locked) singHint(); else toggleSingMode(); }
+  else if (k === "q") reserveHovered(e.shiftKey);
+  else if (k === "escape" && isSing()) { if (SING.locked) singHint(); else toggleSingMode(false); }
   else if (k === "escape" && K.expanded) toggleKaraoke(false);
 });
 if ("mediaSession" in navigator) {
@@ -524,6 +570,7 @@ function parseLRC(txt) {
 function toggleKaraoke(force) {
   // lyrics always show in the right panel; this moves them over the list, bigger
   K.expanded = force === undefined ? !K.expanded : force;
+  if (isSing()) K.expanded = false;   // sing mode keeps the lyrics docked in .stage
   const el = $("#karaoke");
   if (K.expanded) $(".main").appendChild(el); else $(".stage").appendChild(el);
   el.classList.toggle("expanded", K.expanded);
@@ -573,6 +620,7 @@ function karaokeTick() {
   const box = $("#kLines"); if (!box) return;
   if (i !== K.idx) {
     K.idx = i;
+    if (i >= 0) sendState();
     box.querySelectorAll(".k-line").forEach((el, k) => { el.className = "k-line" + (K.lines[k].text ? "" : " gap") + (k < i ? " past" : k === i ? " now" : k === i + 1 ? " next" : ""); });
     const el = box.children[Math.max(0, i)];
     if (el) box.style.transform = `translateY(${$("#kBody").clientHeight / 2 - el.offsetTop - el.offsetHeight / 2}px)`;
@@ -651,7 +699,169 @@ $("#settingsSave").onclick = async () => {
   toast(v ? "保存しました。次の収集から YouTube 再生数を取得します" : "変更はありません");
 };
 
+/* ======================= reservations (server queue) ======================= */
+// see docs/two-window-protocol.md — the queue lives on the server; /api/queue may be missing (404) on old servers
+const RQ = { items: [], now: null };
+function applyQueue(r) {
+  if (!r || r.error || !Array.isArray(r.items)) return;
+  RQ.items = r.items.filter((x) => x && x.track); RQ.now = r.now || null;
+  renderReservations();
+}
+async function refreshQueue() { applyQueue(await api("/api/queue").catch(() => null)); }
+const isIdle = () => !S.cur || !!S.ended;
+function maybeAutoStart() { if (isIdle() && RQ.items.length && !next.busy) next(false); }
+function renderReservations() {
+  const n = RQ.items.length, c = $("#denCount");
+  c.hidden = !n; c.textContent = n;
+  const li = (x, i) => `<li><i>${i + 1}</i><span>${esc(x.track.title)}</span><small>${esc(x.track.artist || "")}</small></li>`;
+  $("#singIdleList").innerHTML = RQ.items.slice(0, 5).map(li).join("");
+  $("#singNext").innerHTML = `<b>次の予約</b>` + RQ.items.slice(0, 3).map((x, i) =>
+    `<span><i>${i + 1}</i>${esc(x.track.title)}${x.track.artist ? `<small>${esc(x.track.artist)}</small>` : ""}</span>`).join("");
+  renderSing();
+}
+async function reserveTrack(t, top = false) {
+  if (!t) return;
+  const r = await post("/api/queue", { track_id: t.id, top: !!top }).catch(() => null);
+  if (!r || r.error || !Array.isArray(r.items)) return toast("予約できませんでした（サーバが予約に未対応です）");
+  applyQueue(r); bcSend({ type: "queue-changed" });
+  toast(`${top ? "割り込み予約" : "予約"}しました（${RQ.items.length}曲待ち）`);
+  maybeAutoStart();
+}
+function reserveHovered(top) {
+  const t = hoverId && S.tracks.find((x) => x.id === hoverId);
+  if (t) reserveTrack(t, top); else toast("予約したい曲の行にマウスを乗せて Q（Shift+Q で割り込み）");
+}
+// "play-now" from デンモク: play immediately without touching the reservation list
+async function playNow(id) {
+  let t = [...S.tracks, ...S.queue].find((x) => x.id === id);
+  if (!t) { const all = await api("/api/tracks?view=all&sort=new").catch(() => []); t = Array.isArray(all) && all.find((x) => x.id === id); }
+  if (t) playTrack(t, null); else toast("曲が見つかりませんでした");
+}
+// stop and go back to the idle screen (sing mode, nothing reserved)
+function stopPlayback() {
+  teardown();
+  S.cur = null; S.rid = null; S.ended = false; setPos(0); S.dur = 0; S.key = 0; S.audioLatency = 0;
+  setPlaying(false); renderKey(); updateTime(); markPlayingRow();
+  $("#npSrc").textContent = "STANDBY"; $("#npTitle").textContent = "曲を選んでください"; $("#npArtist").textContent = "—";
+  $("#artImg").classList.remove("show"); $("#barArt").removeAttribute("src"); $("#barTitle").textContent = "—"; $("#barArtist").textContent = "";
+  document.title = "2MIX STAGE";
+  K.forId = null; K.data = null; K.lines = []; K.idx = -2; renderLyrics();
+  renderSing(); sendState();
+}
+
+/* ======================= remote control: BroadcastChannel("2mix-stage") ======================= */
+let BC = null;
+try { BC = new BroadcastChannel("2mix-stage"); } catch {}
+function bcSend(m) { try { BC && BC.postMessage(m); } catch {} }
+function sendState() {
+  if (!BC || !document.body) return;
+  const c = S.cur ? { ...S.cur } : null; if (c) delete c._res;
+  const line = K.lines.length && K.idx >= 0 && K.lines[K.idx] ? K.lines[K.idx].text || "" : "";
+  bcSend({ type: "state", cur: c, rid: S.rid ?? null, playing: !!S.playing, pos: curTime(), dur: S.dur || 0,
+    key: S.key || 0, vol: S.vol, line, mode: isSing() ? "sing" : "normal" });
+}
+function onStageMessage(e) {
+  const m = e.data || {};
+  if (m.type === "hello") return sendState();
+  if (m.type === "queue-changed") return refreshQueue().then(maybeAutoStart);
+  if (m.type !== "cmd") return;
+  const v = Number(m.value);
+  switch (m.cmd) {
+    case "toggle": return togglePlay();
+    case "skip": return next(false);
+    case "restart": return seekTo(0);
+    case "seek": if (isFinite(v)) seekTo(Math.max(0, v)); return;
+    case "key": if (isFinite(v)) setKey(v); return;
+    case "vol": if (isFinite(v)) setVol(Math.max(0, Math.min(1, v))); return;
+    case "lyrics-offset": if (isFinite(v) && v) shiftOffset(v); return;
+    case "play-now": if (m.track_id) playNow(String(m.track_id)); return;
+  }
+}
+if (BC) BC.onmessage = onStageMessage;
+setInterval(() => { if (S.playing) sendState(); }, 1000);
+
+/* ======================= sing mode (歌うモード) ======================= */
+// CSS-only re-layout (body.sing) — the niconico iframe is never moved, so the video keeps playing.
+const SING = { locked: new URLSearchParams(location.search).get("mode") === "sing" };   // ?mode=sing = dedicated sing window
+const isSing = () => document.body.classList.contains("sing");
+function toggleSingMode(force) {
+  const on = force === undefined ? !isSing() : !!force;
+  if (on) toggleKaraoke(false);
+  document.body.classList.toggle("sing", on);
+  $("#singBtn").classList.toggle("on", on);
+  K.idx = -2;   // re-centre the lyric lines for the new size
+  if (on) { refreshQueue(); showSingCtl(); } else { clearTimeout(ctlT); document.body.classList.remove("ctl"); }
+  renderSing(); sendState();
+  return on;
+}
+const enterSingMode = () => toggleSingMode(true);
+const leaveSingMode = () => toggleSingMode(false);
+function singHint() { showSingCtl(); toast("通常モードへはメニュー「表示 › 通常モード」(⌘⇧K)"); }
+function renderSing() {
+  const idle = isIdle();
+  $("#singIdle").hidden = !(isSing() && idle);
+  $("#singNext").hidden = idle || !RQ.items.length;
+}
+let ctlT;
+function showSingCtl() {
+  if (!isSing()) return;
+  document.body.classList.add("ctl"); clearTimeout(ctlT);
+  ctlT = setTimeout(function hide() {
+    if ($("#singCtl").matches(":hover")) { ctlT = setTimeout(hide, 1000); return; }
+    document.body.classList.remove("ctl");
+  }, 3000);
+}
+document.addEventListener("mousemove", showSingCtl);
+document.addEventListener("mousedown", showSingCtl);
+$("#singBtn").onclick = () => toggleSingMode(true);
+$("#sExit").onclick = () => toggleSingMode(false);
+$("#sPlay").onclick = togglePlay;
+$("#sSkip").onclick = () => next(false);
+$("#sKeyDown").onclick = () => setKey(S.key - 1);
+$("#sKeyUp").onclick = () => setKey(S.key + 1);
+$("#sKeyVal").ondblclick = () => setKey(0);
+function openDenmoku() { window.open("/denmoku.html", "denmoku", "width=520,height=900"); }
+$("#denBtn").onclick = openDenmoku;
+$("#sDen").onclick = openDenmoku;
+
+/* ======================= resizable panes ======================= */
+const PANE = { side: [180, 420, 240], stage: [300, 900, 380] };   // min, max, default (px)
+const MAIN_MIN = 360;
+const paneW = { side: PANE.side[2], stage: PANE.stage[2] };
+try { Object.assign(paneW, JSON.parse(localStorage.getItem("2mix.panes") || "{}")); } catch {}
+function applyPanes(save) {
+  const room = innerWidth - MAIN_MIN;
+  for (const k of ["side", "stage"]) paneW[k] = Math.round(Math.max(PANE[k][0], Math.min(PANE[k][1], +paneW[k] || PANE[k][2])));
+  if (paneW.side + paneW.stage > room) paneW.stage = Math.max(PANE.stage[0], room - paneW.side);
+  if (paneW.side + paneW.stage > room) paneW.side = Math.max(PANE.side[0], room - paneW.stage);
+  const app = $(".app");
+  app.style.setProperty("--side-w", `${paneW.side}px`);
+  app.style.setProperty("--stage-w", `${paneW.stage}px`);
+  K.idx = -2;   // lyric lines re-centre at the new width
+  if (save) try { localStorage.setItem("2mix.panes", JSON.stringify(paneW)); } catch {}
+}
+document.querySelectorAll(".split").forEach((h) => {
+  const pane = h.dataset.pane;
+  h.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); h.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = paneW[pane];
+    h.classList.add("drag"); document.body.classList.add("resizing");
+    const move = (ev) => { paneW[pane] = w0 + (pane === "side" ? ev.clientX - x0 : x0 - ev.clientX); applyPanes(false); };
+    const up = () => {
+      h.classList.remove("drag"); document.body.classList.remove("resizing");
+      h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+      applyPanes(true);
+    };
+    h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+  });
+  h.addEventListener("dblclick", () => { paneW[pane] = PANE[pane][2]; applyPanes(true); });
+});
+addEventListener("resize", () => applyPanes(false));
+
 /* ======================= boot ======================= */
-S.key = 0; renderKey();
+S.key = 0; renderKey(); applyPanes(false);
+if (SING.locked) { document.body.classList.add("sing-locked"); toggleSingMode(true); }
 setVol(S.vol); syncModeButtons(); renderLyrics(); draw();
 loadStats(); loadTracks(); pollStatus();
+refreshQueue().then(() => { if (SING.locked) maybeAutoStart(); });

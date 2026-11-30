@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS runs (
     new_count   INTEGER DEFAULT 0,
     error       TEXT
 );
+CREATE TABLE IF NOT EXISTS reservations (   -- デンモク queue (see docs/two-window-protocol.md)
+    rid       INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_id  TEXT NOT NULL,
+    pos       REAL NOT NULL,
+    added_at  TEXT NOT NULL,
+    status    TEXT DEFAULT 'queued'     -- queued / playing / done
+);
+CREATE INDEX IF NOT EXISTS idx_resv_status ON reservations(status, pos);
 """
 
 _current_run: int | None = None
@@ -186,7 +194,12 @@ def query(view: str = "all", q: str = "", sort: str = "new", limit: int = 2000) 
         order = "fame DESC, views DESC"
     sql = f"SELECT * FROM tracks WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ?"
     with _lock:
-        return [dict(r) for r in conn().execute(sql, (*args, limit)).fetchall()]
+        return [track_dict(r) for r in conn().execute(sql, (*args, limit)).fetchall()]
+
+
+def track_dict(row: sqlite3.Row) -> dict:
+    """One track as JSON (the shape of a /api/tracks row)."""
+    return dict(row)
 
 
 def stats() -> dict:
@@ -267,3 +280,103 @@ def set_key(track_id: str, semitones: int) -> None:
     with _lock:
         conn().execute("UPDATE tracks SET key_shift=? WHERE id=?", (max(-12, min(12, int(semitones))), track_id))
         conn().commit()
+
+
+# ---------------------------------------------------------------- reservation queue (デンモク)
+def _queue(c: sqlite3.Connection) -> dict:
+    """Full queue: {"items": [{rid, track}...] (queued, in order), "now": item|None}."""
+    def items(status: str) -> list[dict]:
+        rows = c.execute(
+            """SELECT r.rid AS __rid, t.* FROM reservations r JOIN tracks t ON t.id=r.track_id
+               WHERE r.status=? ORDER BY r.pos, r.rid""", (status,)).fetchall()
+        out = []
+        for r in rows:
+            d = track_dict(r)
+            out.append({"rid": d.pop("__rid"), "track": d})
+        return out
+    playing = items("playing")
+    return {"items": items("queued"), "now": playing[-1] if playing else None}
+
+
+def _queued_rids(c: sqlite3.Connection) -> list[int]:
+    return [r[0] for r in c.execute(
+        "SELECT rid FROM reservations WHERE status='queued' ORDER BY pos, rid").fetchall()]
+
+
+def queue_get() -> dict:
+    with _lock:
+        return _queue(conn())
+
+
+def queue_add(track_id: str, top: bool = False) -> dict:
+    """Reserve a track (top=True: 割り込み). Raises KeyError for an unknown track."""
+    with _lock:
+        c = conn()
+        if not c.execute("SELECT 1 FROM tracks WHERE id=?", (track_id,)).fetchone():
+            raise KeyError(track_id)
+        lo, hi = c.execute(
+            "SELECT MIN(pos), MAX(pos) FROM reservations WHERE status='queued'").fetchone()
+        pos = ((lo if lo is not None else 1.0) - 1.0) if top else ((hi if hi is not None else 0.0) + 1.0)
+        c.execute("INSERT INTO reservations(track_id,pos,added_at,status) VALUES (?,?,?,'queued')",
+                  (track_id, pos, now()))
+        c.commit()
+        return _queue(c)
+
+
+def queue_remove(rid: int) -> dict:
+    """Remove a queued item. Raises KeyError if rid is not in the queue."""
+    with _lock:
+        c = conn()
+        if c.execute("DELETE FROM reservations WHERE rid=? AND status='queued'", (rid,)).rowcount == 0:
+            raise KeyError(rid)
+        c.commit()
+        return _queue(c)
+
+
+def queue_move(rid: int, to: int) -> dict:
+    """Move a queued item to index `to` (clamped) and renumber pos 1..n."""
+    with _lock:
+        c = conn()
+        rids = _queued_rids(c)
+        if rid not in rids:
+            raise KeyError(rid)
+        rids.remove(rid)
+        rids.insert(max(0, min(len(rids), int(to))), rid)
+        c.executemany("UPDATE reservations SET pos=? WHERE rid=?",
+                      [(float(i + 1), r) for i, r in enumerate(rids)])
+        c.commit()
+        return _queue(c)
+
+
+def queue_clear() -> dict:
+    with _lock:
+        c = conn()
+        c.execute("DELETE FROM reservations WHERE status='queued'")
+        c.commit()
+        return _queue(c)
+
+
+def queue_next() -> dict:
+    """Finish the playing item and start the first queued one (now=None if the queue is empty)."""
+    with _lock:
+        c = conn()
+        c.execute("UPDATE reservations SET status='done' WHERE status='playing'")
+        rids = _queued_rids(c)
+        if rids:
+            c.execute("UPDATE reservations SET status='playing' WHERE rid=?", (rids[0],))
+        c.commit()
+        return _queue(c)
+
+
+def queue_stop() -> dict:
+    """The playing item finished (or was stopped) with nothing taking its place."""
+    with _lock:
+        c = conn()
+        c.execute("UPDATE reservations SET status='done' WHERE status='playing'")
+        c.commit()
+        return _queue(c)
+
+
+def queue_reset_stale() -> None:
+    """On server start nothing is playing yet: a leftover 'playing' row is done."""
+    queue_stop()

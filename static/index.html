@@ -60,7 +60,7 @@
       </div>
     </header>
     <div class="list-head">
-      <span>#</span><span></span><span>タイトル</span><span>ソース</span><span>公開日</span><span>時間</span><span></span>
+      <span>#</span><span></span><span>タイトル</span><span>ソース</span><span>公開日</span><span>時間</span><span></span><span></span>
     </div>
     <div class="remote" id="remote" hidden>
       <span>見つからない曲は？</span>
@@ -75,6 +75,10 @@
 
   <!-- ============ Now playing ============ -->
   <section class="stage">
+    <div class="stage-head">
+      <button class="ghost" id="singBtn" title="映像と歌詞だけの大画面 (K)">🎤 歌うモード</button>
+      <button class="ghost" id="denBtn" title="予約・リモコン用のデンモク画面を開く">📱 デンモク<b id="denCount" hidden></b></button>
+    </div>
     <div class="stage-art" id="stageArt">
       <canvas id="viz"></canvas>
       <img id="artImg" alt="">
@@ -85,6 +89,7 @@
       <div class="np-src" id="npSrc">STANDBY</div>
       <div class="np-title" id="npTitle">曲を選んでください</div>
       <div class="np-artist" id="npArtist">—</div>
+      <div class="np-key sing-only" id="npKey">KEY ±0</div>
       <div class="np-links">
         <a id="npLink" target="_blank" rel="noopener">元ページを開く ↗</a>
         <button id="npFav" class="ghost">♡ お気に入り</button>
@@ -110,7 +115,24 @@
       </div>
       <div class="k-body" id="kBody"></div>
     </section>
+    <!-- sing mode (body.sing) only -->
+    <div class="sing-next sing-only" id="singNext" hidden></div>
+    <div class="sing-idle sing-only" id="singIdle" hidden>
+      <div class="si-logo">2MIX STAGE</div>
+      <div class="si-big">予約を入れてください</div>
+      <div class="si-sub">📱 デンモクから曲を選んで「予約」</div>
+      <ol class="si-list" id="singIdleList"></ol>
+    </div>
+    <div class="sing-ctl sing-only" id="singCtl">
+      <button class="ic big" id="sPlay" title="再生/一時停止 (Space)">▶</button>
+      <button class="sc" id="sSkip" title="演奏中止して次の予約へ (N)">⏭ 演奏中止</button>
+      <div class="key sc-key"><button id="sKeyDown" aria-label="キーを下げる">♭</button><span id="sKeyVal">KEY ±0</span><button id="sKeyUp" aria-label="キーを上げる">♯</button></div>
+      <button class="sc" id="sDen" title="デンモクを開く">📱 デンモク</button>
+      <button class="sc" id="sExit" title="通常モードに戻る (Esc)">✕ 通常モード</button>
+    </div>
   </section>
+  <div class="split" id="splitL" data-pane="side" title="ドラッグで幅を変更（ダブルクリックで戻す）"></div>
+  <div class="split" id="splitR" data-pane="stage" title="ドラッグで幅を変更（ダブルクリックで戻す）"></div>
 
   <!-- ============ Player bar ============ -->
   <footer class="bar">

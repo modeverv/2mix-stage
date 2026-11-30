@@ -16,7 +16,9 @@ const SERVER_DIR = app.isPackaged
   : path.resolve(__dirname, "..", "..");
 const STATE_FILE = path.join(os.homedir(), ".karaoke2mix", "window.json");
 
-let win = null;
+let win = null;        // main window: 3-pane player (通常モード) or 歌う画面 (カラオケモード)
+let denmoku = null;    // デンモク window (カラオケモード only)
+let mode = "normal";   // "normal" | "karaoke"
 let server = null;
 let serverURL = null;
 let output = "";
@@ -31,8 +33,9 @@ function startServer() {
     output = (output + buf.toString()).slice(-20000);
     const m = !serverURL && output.match(/READY (http:\/\/\S+)/);
     if (m) {
-      serverURL = m[1];
-      win.loadURL(serverURL);
+      serverURL = m[1];  // ends with "/"
+      win.loadURL(mainURL());
+      if (mode === "karaoke") openDenmoku();
     }
   };
   server.stdout.on("data", onData);
@@ -46,26 +49,119 @@ function startServer() {
   });
 }
 
-function loadBounds() {
-  try {
-    const b = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-    const visible = screen.getAllDisplays().some((d) => {
-      const a = d.workArea;
-      return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
-    });
-    return visible ? b : null;
-  } catch { return null; }
+// ~/.karaoke2mix/window.json = {mode, main: bounds, denmoku: bounds}
+// (older versions stored just the main window bounds {x, y, width, height})
+const saved = { mode: "normal", main: null, denmoku: null };
+
+function onScreen(b) {
+  if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return null;
+  const visible = screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
+  });
+  return visible ? { x: b.x, y: b.y, width: b.width, height: b.height } : null;
 }
 
-function saveBounds() {
+function loadState() {
+  try {
+    const s = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    if ("width" in s && !("main" in s)) saved.main = s;  // old format
+    else Object.assign(saved, { mode: s.mode, main: s.main || null, denmoku: s.denmoku || null });
+  } catch {}
+  mode = saved.mode === "karaoke" ? "karaoke" : "normal";
+}
+
+function saveState() {
+  if (win && !win.isDestroyed()) saved.main = win.getBounds();
+  if (denmoku && !denmoku.isDestroyed()) saved.denmoku = denmoku.getBounds();
+  saved.mode = mode;
   try {
     fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify(win.getBounds()));
+    fs.writeFileSync(STATE_FILE, JSON.stringify(saved));
   } catch {}
 }
 
+const mainURL = () => (mode === "karaoke" ? `${serverURL}?mode=sing` : serverURL);
+
+function isAppURL(url) {
+  try {
+    const u = new URL(url), s = new URL(serverURL);
+    return ["localhost", "127.0.0.1"].includes(u.hostname) && u.port === s.port;
+  } catch { return false; }
+}
+
+// window.open / target=_blank: the app's own デンモク page → app window, anything else → default browser
+// will-navigate: the main frame stays on the local server; anything else opens in the browser
+function guardNavigation(w) {
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (serverURL && isAppURL(url)) {
+      const p = new URL(url).pathname;
+      if (p === "/denmoku.html") openDenmoku();
+      else if (win) win.show();
+    } else {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+  w.webContents.on("will-navigate", (e, url) => {
+    const u = new URL(url);
+    if (!["localhost", "127.0.0.1"].includes(u.hostname) && !url.startsWith("data:")) {
+      e.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+  // keep the app's own page title out of the window title bar
+  w.on("page-title-updated", (e) => { e.preventDefault(); });
+}
+
+const WEB_PREFS = {
+  contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+  preload: path.join(__dirname, "preload.js"),
+};
+
+function openDenmoku() {
+  if (!serverURL) return;
+  if (denmoku && !denmoku.isDestroyed()) {
+    if (denmoku.isMinimized()) denmoku.restore();
+    denmoku.show(); denmoku.focus();
+    return;
+  }
+  let b = onScreen(saved.denmoku);
+  if (!b) {  // first time: next to the left edge of the main window's display
+    const a = screen.getDisplayMatching(win ? win.getBounds() : screen.getPrimaryDisplay().bounds).workArea;
+    const height = Math.min(900, a.height - 40);
+    b = { x: a.x + 20, y: a.y + Math.round((a.height - height) / 2), width: 540, height };
+  }
+  const w = denmoku = new BrowserWindow({
+    ...b,
+    minWidth: 420,
+    minHeight: 560,
+    title: "デンモク — 2MIX STAGE",
+    backgroundColor: "#0b0a12",
+    show: false,
+    webPreferences: { ...WEB_PREFS },
+  });
+  guardNavigation(w);
+  w.once("ready-to-show", () => w.show());
+  // closing デンモク alone just closes it; the mode stays (表示 › デンモクを開く reopens it)
+  w.on("close", saveState);
+  w.on("closed", () => { if (denmoku === w) denmoku = null; });
+  w.loadURL(`${serverURL}denmoku.html`);
+}
+
+function setMode(m) {
+  if (m !== "karaoke") m = "normal";
+  const changed = m !== mode;
+  mode = m;
+  if (serverURL && changed && win) win.loadURL(mainURL());
+  if (mode === "karaoke") openDenmoku();
+  else if (denmoku && !denmoku.isDestroyed()) denmoku.close();
+  saveState();
+  buildMenu();
+}
+
 function createWindow() {
-  const b = loadBounds() || { width: 1320, height: 860 };
+  const b = onScreen(saved.main) || { width: 1320, height: 860 };
   win = new BrowserWindow({
     ...b,
     minWidth: 1000,
@@ -73,31 +169,15 @@ function createWindow() {
     title: "2MIX STAGE",
     backgroundColor: "#0b0a12",
     show: false,
-    webPreferences: {
-      contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
-      preload: path.join(__dirname, "preload.js"),
-    },
+    webPreferences: { ...WEB_PREFS },
   });
   win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(
     '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0a12;color:#8e88a8;font:15px -apple-system">♪ 2MIX STAGE を起動中…</body>')}`);
   win.once("ready-to-show", () => win.show());
-  win.on("close", saveBounds);
-  // keep the app's own page title out of the window title bar
-  win.on("page-title-updated", (e) => { e.preventDefault(); });
-
-  // target=_blank (元ページ / 原曲) → default browser
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: "deny" };
-  });
-  // the main frame stays on the local server; anything else opens in the browser
-  win.webContents.on("will-navigate", (e, url) => {
-    const u = new URL(url);
-    if (!["localhost", "127.0.0.1"].includes(u.hostname) && !url.startsWith("data:")) {
-      e.preventDefault();
-      shell.openExternal(url);
-    }
-  });
+  win.on("close", saveState);  // also records デンモク's bounds while it is still open
+  // closing the main (player / 歌う画面) window quits the app, even if デンモク is open
+  win.on("closed", () => { win = null; app.quit(); });
+  guardNavigation(win);
 }
 
 // ---- key change inside the niconico embed (cross-origin frame: only the main process can reach it)
@@ -162,7 +242,11 @@ ipcMain.handle("nico-pitch", async (_e, semis, engine) => {
   } catch (e) { return { error: e.message }; }
 });
 
+ipcMain.on("open-denmoku", () => openDenmoku());
+
+// page functions always run in the main (player / 歌う画面) window
 function js(code) { if (win) win.webContents.executeJavaScript(code).catch(() => {}); }
+const denmokuFocused = () => denmoku && !denmoku.isDestroyed() && BrowserWindow.getFocusedWindow() === denmoku;
 
 function buildMenu() {
   const t = [
@@ -196,7 +280,10 @@ function buildMenu() {
         { label: "原曲を聴く", accelerator: "CmdOrCtrl+O", click: () => js("toggleOriginals()") },
         { type: "separator" },
         { label: "新着を集める", accelerator: "CmdOrCtrl+R", click: () => js("document.getElementById('collectBtn').click()") },
-        { label: "検索", accelerator: "CmdOrCtrl+F", click: () => js("document.getElementById('q').focus()") },
+        { label: "検索", accelerator: "CmdOrCtrl+F", click: () => {
+          if (denmokuFocused()) denmoku.webContents.executeJavaScript("document.getElementById('q').focus()").catch(() => {});
+          else js("document.getElementById('q').focus()");
+        } },
         { type: "separator" },
         { label: "ライブラリのフォルダを開く", click: () => shell.openPath(path.join(os.homedir(), ".karaoke2mix")) },
       ],
@@ -204,7 +291,15 @@ function buildMenu() {
     {
       label: "表示",
       submenu: [
-        { label: "再読み込み", accelerator: "CmdOrCtrl+Shift+R", click: () => serverURL && win.loadURL(serverURL) },
+        { label: "カラオケモード（デンモク＋歌う画面）", type: "radio", checked: mode === "karaoke", accelerator: "CmdOrCtrl+K", click: () => setMode("karaoke") },
+        { label: "通常モード", type: "radio", checked: mode === "normal", accelerator: "CmdOrCtrl+Shift+K", click: () => setMode("normal") },
+        { label: "デンモクを開く", accelerator: "CmdOrCtrl+Shift+D", click: () => openDenmoku() },
+        { type: "separator" },
+        { label: "再読み込み", accelerator: "CmdOrCtrl+Shift+R", click: () => {
+          if (!serverURL) return;
+          if (denmokuFocused()) denmoku.webContents.reload();
+          else if (win) win.loadURL(mainURL());
+        } },
         { role: "toggleDevTools", label: "開発者ツール" },
         { type: "separator" },
         { role: "resetZoom", label: "実際のサイズ" }, { role: "zoomIn", label: "拡大" }, { role: "zoomOut", label: "縮小" },
@@ -218,6 +313,7 @@ function buildMenu() {
 }
 
 app.whenReady().then(() => {
+  loadState();
   buildMenu();
   createWindow();
   startServer();
