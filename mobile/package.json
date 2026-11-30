@@ -4,7 +4,7 @@
   "private": true,
   "description": "2MIX STAGE デンモク — native iPhone / iPad / Android shell (Capacitor) for the desktop karaoke app",
   "scripts": {
-    "postinstall": "node -e \"require('fs').copyFileSync(require.resolve('@capacitor/core/dist/capacitor.js'),'www/vendor/capacitor.js')\"",
+    "postinstall": "node -e \"const fs=require('fs');fs.mkdirSync('www/vendor',{recursive:true});fs.copyFileSync(require.resolve('@capacitor/core/dist/capacitor.js'),'www/vendor/capacitor.js')\"",
     "sync": "cap sync",
     "ios": "cap open ios",
     "android": "cap open android",
