@@ -45,9 +45,9 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 def _app_version() -> str:
     try:
         with open(os.path.join(HERE, "macos", "electron", "package.json"), encoding="utf-8") as f:
-            return json.load(f).get("version") or "1.2.0"
+            return json.load(f).get("version") or "1.3.0"
     except Exception:
-        return "1.2.0"
+        return "1.3.0"
 
 
 APP_NAME = "2MIX STAGE"
