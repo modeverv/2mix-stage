@@ -357,3 +357,43 @@ document.addEventListener("visibilitychange", () => {
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("sw.js", { scope: "/denmoku" }).catch(() => {});
 }
+
+// browser on a phone / tablet: suggest "ホーム画面に追加" (this URL keeps the pairing code, so the icon just works)
+(() => {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const touch = matchMedia("(pointer:coarse)").matches;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem("k2-a2hs-dismissed") === "1"; } catch {}
+  if (standalone || !touch || dismissed || location.hostname === "localhost") return;
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  $("#a2hsText").innerHTML = ios
+    ? "Safari の <b>共有ボタン</b> › <b>ホーム画面に追加</b> で、次からアプリのように開けます"
+    : "ブラウザの <b>⋮ メニュー</b> › <b>ホーム画面に追加</b> で、次からアプリのように開けます";
+  $("#a2hs").hidden = false;
+  $("#a2hsClose").addEventListener("click", () => {
+    $("#a2hs").hidden = true;
+    try { localStorage.setItem("k2-a2hs-dismissed", "1"); } catch {}
+  });
+})();
+
+// iOS home-screen app (black-translucent status bar): the page starts under the status bar, but the viewport
+// height leaves out the status bar, so a strip at the bottom stays empty. Fill the whole screen instead.
+(() => {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (!standalone) return;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;height:env(safe-area-inset-top)";
+  document.body.appendChild(probe);
+  const fit = () => {
+    const top = probe.getBoundingClientRect().height;
+    const land = innerWidth > innerHeight;
+    const screenH = land ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    // the short-by-the-status-bar case → the full screen; otherwise (Android, split / resized windows) innerHeight
+    const h = top > 0 && Math.abs(innerHeight + top - screenH) <= 2 ? screenH : innerHeight;
+    document.documentElement.style.setProperty("--app-h", h + "px");
+  };
+  fit();
+  addEventListener("resize", fit);
+  addEventListener("orientationchange", () => setTimeout(fit, 300));
+})();

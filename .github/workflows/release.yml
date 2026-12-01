@@ -79,52 +79,11 @@ jobs:
             dist/release/*.AppImage
             dist/release/*.tar.gz
 
-  android:
-    name: build (android, デンモク app)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: mobile
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: mobile/package-lock.json
-
-      - name: Install and sync Capacitor
-        run: |
-          npm ci --no-audit --no-fund
-          npx cap sync android
-
-      - name: Build debug APK
-        working-directory: mobile/android
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then ver="${GITHUB_REF_NAME#v}"; else ver="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
-          echo "APP_VERSION=$ver" >> "$GITHUB_ENV"
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon -PappVersionName="$ver" -PappVersionCode="${GITHUB_RUN_NUMBER}"
-          mkdir -p "$GITHUB_WORKSPACE/dist/android"
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist/android/2MIX-STAGE-denmoku-${ver}-android.apk"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: 2mix-stage-android
-          if-no-files-found: error
-          path: dist/android/*.apk
-
   release:
     name: draft release
     # publish whatever built, even if one platform failed
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    needs: [build, android]
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -149,7 +108,6 @@ jobs:
             | macOS（Intel） | `2MIX-STAGE-*-mac-x64.dmg` |
             | Windows | `2MIX-STAGE-*-win-x64.exe`（インストーラー）/ `.zip`（解凍して使う） |
             | Linux | `2MIX-STAGE-*-linux-x86_64.AppImage` / `.tar.gz` |
-            | Android（デンモク アプリ） | `2MIX-STAGE-denmoku-*-android.apk` |
 
             Python などの追加インストールは不要です。
 
@@ -158,4 +116,7 @@ jobs:
               `xattr -dr com.apple.quarantine "/Applications/2MIX STAGE.app"`
             - **Windows**: SmartScreen が出たら「詳細情報」› 「実行」
             - **Linux**: `chmod +x 2MIX-STAGE-*.AppImage` してから実行
-            - **Android（デンモク）**: APK をスマホで開き「提供元不明のアプリ」のインストールを許可。iPhone / iPad は `mobile/README.md` を参照（Xcode からビルド）
+
+            ### スマホ・タブレットをデンモクに
+            アプリのインストールは不要です。2MIX STAGE のメニュー 表示 › スマホ・タブレットでデンモク… で QR コードを出し、
+            スマホのカメラで読み取ってブラウザで開きます。よく使うならホーム画面に追加してください。

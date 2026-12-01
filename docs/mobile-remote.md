@@ -14,9 +14,16 @@ talk to it over HTTP. This replaces BroadcastChannel, which only worked inside o
 - **Local listener** (as today): `127.0.0.1:<random>` served as `http://localhost:PORT/`. Full API, no token.
 - **LAN listener** (new): `0.0.0.0:<lan_port>` (default **8766**, stored in meta `remote_port`), started only while
   meta `remote_enabled = 1`. Toggling it on/off starts/stops this listener without restarting the app.
-  - Every request must carry the pairing token (meta `remote_token`, 24 random URL-safe chars, created on first enable):
+  - **Pairing code is optional** (meta `remote_require_code`, default off): on a home Wi-Fi
+    `http://<ip>:<port>/denmoku.html` is enough. Always on, code or not: the Host header must be an IP address,
+    this computer's name or `*.local` (else 403, DNS rebinding guard); a non-GET with an `Origin` that differs
+    from Host gets 403 (CSRF guard); the allow-list below still applies.
+  - When `remote_require_code = 1`, every request must carry the pairing token (meta `remote_token`, 24 random URL-safe chars, created on first enable):
     `?k=TOKEN` query, `X-K2-Token` header, or the `k2token` cookie. A valid `?k=` sets the cookie
-    (`HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/`) and redirects to the same URL without `k`.
+    (`HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/`) so fetch / EventSource calls work without the code.
+  - The デンモク page URL **keeps** `?k=`: `GET /` and a cookie-only `GET /denmoku.html` redirect (302) to
+    `/denmoku.html?k=TOKEN`. 「ホーム画面に追加」 saves the current URL, and on iOS a home-screen app has its own
+    cookie jar, so the icon must carry the code. The LAN `manifest.webmanifest` also gets `start_url` with the code.
   - Without a valid token: `401` with a small Japanese HTML page 「デスクトップの 2MIX STAGE に表示された QR コードを読み取ってください」.
   - Allow-list only (everything else → 404):
     `GET /` (→ 302 `/denmoku.html`), `/denmoku.html`, `/denmoku.js`, `/denmoku.css`, `/icon.svg`, `/manifest.webmanifest`,
@@ -29,11 +36,11 @@ talk to it over HTTP. This replaces BroadcastChannel, which only worked inside o
 | Method | Path | Body | Result |
 |---|---|---|---|
 | GET | `/api/remote/info` | — | `{"enabled": bool, "port": 8766, "token": "...", "urls": ["http://192.168.1.23:8766/denmoku.html?k=TOKEN", ...], "error": null}` (one URL per non-loopback IPv4; best one first) |
-| POST | `/api/remote/settings` | `{"enabled": true}` / `{"regenerate": true}` / `{"port": 8766}` | same as info. `regenerate` makes a new token (old phones must re-scan) |
+| POST | `/api/remote/settings` | `{"enabled": true}` / `{"require_code": true}` / `{"regenerate": true}` / `{"port": 8766}` | same as info. `regenerate` makes a new token (old phones must re-scan) |
 
 `error` is set (e.g. 「ポート 8766 は使用中です」) if the LAN listener could not start.
 
-**QR code content = the first URL** (`http://<ip>:<port>/denmoku.html?k=<token>`). The mobile app shell parses this too.
+**QR code content = the first URL** (`http://<ip>:<port>/denmoku.html`, plus `?k=<token>` when the code is required). The mobile app shell parses this too.
 
 ## 3. Hub: commands, state, events
 
@@ -71,7 +78,10 @@ broken pipes and remove the subscriber.
   `#0b0a12`), icons 192/512 + apple-touch-icon 180 in `static/icons/`, `sw.js` (no API caching; just enables install).
   iOS Safari: 「共有 › ホーム画面に追加」 works; LAN pages are http, so no service-worker offline features are required.
 
-## 5. Mobile app shell (`mobile/`, Capacitor)
+## 5. Mobile app shell (`mobile/`, Capacitor) — optional, not distributed
+
+The main path is the browser + 「ホーム画面に追加」 (§4). The native shell below is kept as an experiment;
+it is not built in CI or attached to releases.
 
 - Native wrapper for iPhone / iPad / Android whose bundled page is a **connect screen**: scan the QR code (camera)
   or type the address and code; remembers the last server; offers 「前回の 2MIX STAGE に接続」.

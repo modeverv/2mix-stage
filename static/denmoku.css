@@ -12,14 +12,14 @@
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
+html,body{margin:0;height:100%;height:var(--app-h,100%);background:var(--bg);color:var(--text);overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
 body{overscroll-behavior:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none}
 button:disabled{opacity:.35;cursor:default}
 input,select{font:inherit;color:inherit}
 ::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#2c2744;border-radius:10px;border:3px solid transparent;background-clip:padding-box}
 
-.dm{display:flex;flex-direction:column;height:100vh;height:100dvh;
+.dm{display:flex;flex-direction:column;height:100vh;height:100dvh;height:var(--app-h,100dvh);
   background:radial-gradient(700px 400px at 90% -10%,#2a1640 0%,transparent 60%),
              radial-gradient(600px 400px at -10% 110%,#0d3134 0%,transparent 55%),var(--bg)}
 
@@ -270,3 +270,11 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
   .remote{grid-template-columns:1.1fr 1fr 1fr auto minmax(180px,1.3fr) auto;grid-template-areas:"play restart stop key vol lyr"}
   .lyr .pill{flex:none;padding:0 14px}
 }
+
+/* "add to home screen" hint (phone / tablet browsers only) */
+.a2hs{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border-radius:10px;background:#7c5cff1f;box-shadow:0 0 0 1px #7c5cff55;font-size:12px;line-height:1.5}
+.a2hs[hidden]{display:none}
+.a2hs>span{font-size:20px}
+.a2hs p{margin:0;flex:1}
+.a2hs b{color:#fff}
+.ghostx{flex:none;width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:var(--mute);font-size:14px}

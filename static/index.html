@@ -222,16 +222,17 @@
       <div class="pair-side">
         <ol class="pair-steps">
           <li>スマホ・タブレットをこのパソコンと<b>同じ Wi-Fi</b> に接続</li>
-          <li><b>iPhone / iPad</b>: カメラで QR コードを読み取り、出てきたリンクを開く</li>
-          <li><b>Android</b>: 同じくカメラ（または Google レンズ）で読み取る</li>
-          <li><b>アプリ版</b>: 「2MIX STAGE デンモク」アプリ（mobile）で「QR を読み取る」</li>
+          <li>カメラで QR コードを読み取り、出てきたリンクを<b>ブラウザで開く</b>（アプリのインストールは不要）</li>
+          <li>次から使うなら<b>ホーム画面に追加</b>
+            <br><small>iPhone / iPad: Safari の 共有 › ホーム画面に追加　Android: Chrome の ⋮ › ホーム画面に追加</small></li>
         </ol>
-        <p class="pair-tip">ホーム画面に追加すると、アプリのように開けます（iPhone は 共有 › ホーム画面に追加）。</p>
+        <p class="pair-tip">パソコンの IP アドレスが変わったときは、QR コードを読み取り直してください。</p>
       </div>
     </div>
     <div class="pair-urls" id="pairUrls"></div>
     <div class="pair-row">
       <label class="pair-port">ポート <input id="pairPort" type="number" min="1024" max="65535" inputmode="numeric"></label>
+      <label class="pair-code" title="カフェやホテルなど、知らない人と同じ Wi-Fi で使うときにオン"><input type="checkbox" id="pairReq"> 接続コードを必須にする<small>（共有 Wi-Fi 向け）</small></label>
       <button class="ghost" id="pairRegen" title="今までのスマホ・タブレットは読み取り直しが必要になります">🔄 コードを作り直す</button>
     </div>
     <p class="pair-err" id="pairErr" hidden></p>

@@ -884,6 +884,9 @@ function renderRemoteInfo(r) {
     ? `<div class="pair-urls-h">ブラウザで直接開く場合のアドレス（クリックでコピー）</div>` +
       urls.map((u, i) => `<button class="pair-url${i ? "" : " first"}" data-url="${esc(u)}" title="クリックでコピー">${esc(u)}</button>`).join("")
     : "";
+  $("#pairReq").checked = !!r.require_code;
+  $("#pairReq").disabled = !on;
+  $("#pairRegen").hidden = !r.require_code;
   $("#pairRegen").disabled = !on;
 }
 $("#pairBtn").onclick = openRemotePairing;
@@ -896,6 +899,11 @@ $("#pairing").addEventListener("click", (e) => {
   if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.url).then(done, () => toast(b.dataset.url));
 });
 $("#pairOn").addEventListener("change", (e) => saveRemote({ enabled: e.target.checked }));
+$("#pairReq").addEventListener("change", (e) => {
+  const on = e.target.checked;
+  if (on && !confirm("接続コードを必須にしますか？\nつながっているスマホ・タブレットは、新しい QR コードを読み取り直す必要があります（ホーム画面のアイコンも追加し直し）。")) { e.target.checked = false; return; }
+  saveRemote({ require_code: on });
+});
 $("#pairRegen").onclick = () => {
   if (confirm("接続コードを作り直しますか？\n今つながっているスマホ・タブレットは、新しい QR コードを読み取り直す必要があります。")) {
     saveRemote({ regenerate: true }).then(() => toast("新しいコードを作りました"));

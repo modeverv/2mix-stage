@@ -212,6 +212,11 @@ class Remote:
     def enabled(self) -> bool:
         return db.meta_get("remote_enabled") == "1"
 
+    @property
+    def require_code(self) -> bool:
+        """Off by default: on a home Wi-Fi the plain URL is enough. On for shared networks (cafe, hotel)."""
+        return db.meta_get("remote_require_code") == "1"
+
     def check(self, given: str | None) -> bool:
         return bool(given) and hmac.compare_digest(given.encode(), self.token.encode())
 
@@ -258,6 +263,12 @@ class Remote:
                     restart = True
             if b.get("regenerate"):
                 self.regenerate()
+            if "require_code" in b:
+                on = bool(b["require_code"])
+                if on != self.require_code:
+                    db.meta_set("remote_require_code", "1" if on else "0")
+                    if on:
+                        HUB.kick_lan()  # phones without the code must scan the QR code
             if "enabled" in b:
                 db.meta_set("remote_enabled", "1" if b["enabled"] else "0")
             if not self.enabled:
@@ -272,9 +283,10 @@ class Remote:
         with self.lock:
             on = self.enabled
             port = self.srv.server_port if self.srv else self.port
-            tok = self.token
-            urls = [f"http://{ip}:{port}/denmoku.html?k={tok}" for ip in lan_ips()] if self.srv else []
-            return {"enabled": on, "running": bool(self.srv), "port": port, "token": tok,
+            tok, req = self.token, self.require_code
+            q = f"?k={tok}" if req else ""
+            urls = [f"http://{ip}:{port}/denmoku.html{q}" for ip in lan_ips()] if self.srv else []
+            return {"enabled": on, "running": bool(self.srv), "port": port, "token": tok, "require_code": req,
                     "urls": urls, "error": self.error}
 
 
@@ -292,6 +304,16 @@ color:#ece9f7;font:16px/1.7 -apple-system,'Hiragino Sans',sans-serif;text-align:
 <div><div style="font-size:48px">📱</div><p><b>デスクトップの 2MIX STAGE に表示された QR コードを読み取ってください</b></p>
 <p style="color:#8e88a8;font-size:13px">2MIX STAGE のメニュー 表示 › スマホ・タブレットでデンモク… で表示できます。<br>
 コードを作り直した場合は、もう一度読み取ってください。</p></div></body></html>""".encode()
+
+
+def _lan_host_ok(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    me = socket.gethostname().lower()
+    return host in ("localhost", me, me.split(".")[0], me.split(".")[0] + ".local") or host.endswith(".local")
 
 
 def _lan_allowed(method: str, p: str) -> bool:
@@ -316,13 +338,35 @@ class Handler(BaseHTTPRequestHandler):
             n, _, v = part.strip().partition("=")
             if n == "k2token":
                 cookie = v
-        if k and REMOTE.check(k) and method == "GET" and not p.startswith("/api/"):
-            # remember the code in a cookie and drop it from the address bar
-            rest = [(n, v) for n, v in pairs if n != "k"]
-            loc = ("/denmoku.html" if p == "/" else p) + ("?" + urllib.parse.urlencode(rest) if rest else "")
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if not _lan_host_ok(host):
+            # DNS rebinding guard: only IP addresses and this computer's own names
+            self._json({"error": "bad host"}, 403)
+            return True
+        origin = self.headers.get("Origin")
+        if method != "GET" and origin and urllib.parse.urlparse(origin).netloc.lower() != (self.headers.get("Host") or "").lower():
+            # another web page posting to the デンモク (CSRF)
+            self._json({"error": "bad origin"}, 403)
+            return True
+        if not REMOTE.require_code:
+            self._lan_cookie = False
+            if not _lan_allowed(method, p):
+                self._json({"error": "not found"}, 404)
+                return True
+            if p == "/":
+                self.send_response(302)
+                self.send_header("Location", "/denmoku.html")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
+            return False
+        self._lan_cookie = bool(k and REMOTE.check(k) and not REMOTE.check(cookie))
+        if method == "GET" and p in ("/", "/denmoku.html") and not REMOTE.check(k) and REMOTE.check(cookie):
+            # keep the code in the address bar: "ホーム画面に追加" saves this URL, and a home-screen app
+            # may not share the browser's cookies (iOS)
+            rest = [(n, v) for n, v in pairs if n != "k"] + [("k", REMOTE.token)]
             self.send_response(302)
-            self.send_header("Set-Cookie", f"k2token={REMOTE.token}; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
-            self.send_header("Location", loc)
+            self.send_header("Location", "/denmoku.html?" + urllib.parse.urlencode(rest))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -340,11 +384,17 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if p == "/":
             self.send_response(302)
-            self.send_header("Location", "/denmoku.html")
+            self._cookie_header()
+            self.send_header("Location", "/denmoku.html?" + urllib.parse.urlencode([("k", REMOTE.token)]))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return True
         return False
+
+    def _cookie_header(self):
+        """LAN: remember a valid ?k= in a cookie (for fetch / EventSource calls without the code)."""
+        if self.lan and getattr(self, "_lan_cookie", False):
+            self.send_header("Set-Cookie", f"k2token={REMOTE.token}; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
 
     def _local_only(self) -> bool:
         """Pairing / player-only routes: local listener, Host must be localhost (no DNS rebinding)."""
@@ -622,12 +672,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.lan and path == "/manifest.webmanifest":
             # a home-screen app may get its own cookie jar (iOS): start it with the pairing code
             m = json.loads(data)
-            m["start_url"] = f"/denmoku.html?k={REMOTE.token}"
+            m["start_url"] = f"/denmoku.html?k={REMOTE.token}" if REMOTE.require_code else "/denmoku.html"
             data = json.dumps(m, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(os.path.splitext(full)[1], "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        self._cookie_header()
         self.end_headers()
         self.wfile.write(data)
 
