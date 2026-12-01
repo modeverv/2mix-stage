@@ -35,8 +35,8 @@
 
 <div align="center">
 
-<a href="https://www.youtube.com/watch?v=iApXl-p5qnU">
-  <img src="https://img.youtube.com/vi/iApXl-p5qnU/maxresdefault.jpg" alt="2MIX STAGE 紹介動画（YouTube）" width="85%">
+<a href="https://www.youtube.com/watch?v=KUL2JiAWDJI">
+  <img src="https://img.youtube.com/vi/KUL2JiAWDJI/maxresdefault.jpg" alt="2MIX STAGE 紹介動画（YouTube）" width="85%">
 </a>
 
 <sub>▶ クリックすると YouTube で再生します（約 1 分 16 秒）</sub>
