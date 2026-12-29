@@ -1,7 +1,7 @@
 """2mix / off-vocal collector for niconico and piapro.
 
 - niconico: official Snapshot Search API v2 (metadata only)
-- piapro:   public tag listing pages + content pages (audition mp3 URL)
+- piapro:   NOT collected any more (see PIAPRO_AUTO_COLLECT); tracks collected by older versions stay in the library.
 
 Incremental: every run fetches only items newer than what is already in the DB
 (stops paging when it reaches known items), with a polite delay between requests.
@@ -26,6 +26,9 @@ import db
 UA = "Mozilla/5.0 (Macintosh) Karaoke2mixCollector/1.0"
 NICO_API = "https://snapshot.search.nicovideo.jp/api/v2/snapshot/video/contents/search"
 NICO_QUERY = "オフボーカル OR offvocal OR off_vocal OR カラオケ OR ニコカラ OR 2mix OR 音源配布 OR karaoke"
+# piapro 利用規約 第8条: 「当社が許諾した機関を除き、本サイトのコンテンツをクローリング、スクレイピングすること」は禁止。
+# Off until piapro (Crypton) permits it.
+PIAPRO_AUTO_COLLECT = False
 PIAPRO_TAGS = ["オフボーカル", "カラオケ", "インスト", "オケ"]
 PIAPRO_MAX_PAGES_FIRST = 3      # first run: how deep to backfill per tag
 PIAPRO_MAX_PAGES = 20           # safety cap for incremental runs
@@ -118,8 +121,9 @@ class Collector:
         try:
             self._phase("niconico")
             self.collect_niconico()
-            self._phase("piapro")
-            self.collect_piapro()
+            if PIAPRO_AUTO_COLLECT:
+                self._phase("piapro")
+                self.collect_piapro()
             self._phase("fame")
             import fame
             fame.run(self._log, self._added)
